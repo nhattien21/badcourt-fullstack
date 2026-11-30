@@ -47,7 +47,7 @@ const bookingSchema = new mongoose.Schema(
     timestamps: true
   }
 );
-
+//(some)
 // Tạo index để tăng tốc độ truy vấn kiểm tra trùng lịch
 bookingSchema.index({ court: 1, bookingDate: 1, status: 1 });
 
