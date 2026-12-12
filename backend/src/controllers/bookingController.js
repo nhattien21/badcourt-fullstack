@@ -3,41 +3,49 @@ const Court = require('../models/Court');
 const User = require('../models/User');
 const sendBookingConfirmationEmail = require('../utils/sendEmail');
 
-// Hàm chuyển đổi format "HH:mm" thành số phút để dễ so sánh
-// Ví dụ: "07:30" => 450 phút
+// Hàm chuyển đổi format "H:mm" hoặc "HH:mm" thành số phút trong ngày
 const timeToMinutes = (timeStr) => {
+  if (!timeStr) return 0;
   const [hours, minutes] = timeStr.split(':').map(Number);
-  return hours * 60 + minutes;
+  return hours * 60 + (minutes || 0);
+};
+
+// Hàm bóc tách tên thảm con từ trường note (ví dụ: "[Sân 5: 16:00 - 17:00]" => "sân 5")
+const extractSubCourtName = (note) => {
+  if (!note) return 'sân 1';
+  const match = note.match(/Sân\s*(\d+)/i);
+  return match ? `sân ${match[1]}` : 'sân 1';
 };
 
 // Hàm tự động cập nhật các đơn CONFIRMED/PENDING đã qua thời gian sử dụng sang COMPLETED
 const autoUpdateExpiredBookings = async (queryFilter = {}) => {
   try {
     const now = new Date();
-    // Lấy ngày và giờ theo múi giờ địa phương Việt Nam (YYYY-MM-DD và HH:mm)
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
-    const currentDateStr = `${year}-${month}-${day}`;
+    // Chuyển sang giờ Việt Nam (UTC+7) để chạy chính xác trên server Render
+    const vnTime = new Date(now.getTime() + 7 * 60 * 60 * 1000);
+    const currentDateStr = vnTime.toISOString().slice(0, 10);
+    const currentMinutes = vnTime.getUTCHours() * 60 + vnTime.getUTCMinutes();
 
-    const hours = String(now.getHours()).padStart(2, '0');
-    const minutes = String(now.getMinutes()).padStart(2, '0');
-    const currentHourStr = `${hours}:${minutes}`;
+    const activeBookings = await Booking.find({
+      ...queryFilter,
+      status: { $in: ['PENDING', 'CONFIRMED'] },
+      bookingDate: { $lte: currentDateStr },
+    }).select('_id bookingDate endTime');
 
-    await Booking.updateMany(
-      {
-        ...queryFilter,
-        status: { $in: ['PENDING', 'CONFIRMED'] },
-        $or: [
-          { bookingDate: { $lt: currentDateStr } }, // Đã qua những ngày trước đó
-          {
-            bookingDate: currentDateStr,
-            endTime: { $lte: currentHourStr } // Trong ngày hôm nay nhưng đã qua giờ kết thúc
-          }
-        ]
-      },
-      { $set: { status: 'COMPLETED' } }
-    );
+    const expiredIds = activeBookings
+      .filter(
+        (b) =>
+          b.bookingDate < currentDateStr ||
+          (b.bookingDate === currentDateStr && timeToMinutes(b.endTime) <= currentMinutes)
+      )
+      .map((b) => b._id);
+
+    if (expiredIds.length > 0) {
+      await Booking.updateMany(
+        { _id: { $in: expiredIds } },
+        { $set: { status: 'COMPLETED' } }
+      );
+    }
   } catch (error) {
     console.error('Lỗi khi tự động cập nhật đơn hết hạn:', error);
   }
@@ -54,29 +62,27 @@ exports.getAvailableSlots = async (req, res) => {
       return res.status(400).json({ message: 'Vui lòng cung cấp courtId và date (YYYY-MM-DD)' });
     }
 
-    // Tự động cập nhật các đơn hết hạn
     await autoUpdateExpiredBookings({ court: courtId, bookingDate: date });
 
-    // Lấy các lịch đã đặt hợp lệ trong ngày (bỏ qua các đơn CANCELLED)
     const bookedSlots = await Booking.find({
       court: courtId,
       bookingDate: date,
-      status: { $in: ['PENDING', 'CONFIRMED', 'COMPLETED'] }
-    }).select('startTime endTime status');
+      status: { $in: ['PENDING', 'CONFIRMED', 'COMPLETED'] },
+    }).select('startTime endTime status note');
 
     res.json({
       success: true,
       courtId,
       date,
       bookedSlots,
-      operatingHours: { open: "06:00", close: "22:00" }
+      operatingHours: { open: '06:00', close: '22:00' },
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
 };
 
-// @desc    Đặt sân mới (Hỗ trợ Admin đặt hộ & tự động gửi Email hóa đơn)
+// @desc    Đặt sân mới (Kiểm tra trùng lịch theo từng thảm con & gửi Email hóa đơn)
 // @route   POST /api/v1/bookings
 // @access  Private (Customer hoặc Admin đặt hộ)
 exports.createBooking = async (req, res) => {
@@ -90,7 +96,7 @@ exports.createBooking = async (req, res) => {
       targetUserId,
       phoneNumber,
       fullName,
-      email
+      email,
     } = req.body;
 
     // Kiểm tra sân có tồn tại và đang hoạt động không
@@ -112,30 +118,37 @@ exports.createBooking = async (req, res) => {
     // Tự động cập nhật các đơn hết hạn trước khi kiểm tra trùng lịch
     await autoUpdateExpiredBookings({ court: courtId, bookingDate });
 
-    // 1. CHỐNG RACE CONDITION / TRÙNG LỊCH:
-    const conflictingBooking = await Booking.findOne({
+    // 1. CHỐNG TRÙNG LỊCH THEO TỪNG THẢM CON (Sân 1, Sân 2, Sân 5...):
+    const targetSubCourt = extractSubCourtName(note);
+
+    const existingBookings = await Booking.find({
       court: courtId,
       bookingDate,
       status: { $in: ['PENDING', 'CONFIRMED', 'COMPLETED'] },
-      $expr: {
-        $and: [
-          { $lt: [startTime, "$endTime"] },
-          { $gt: [endTime, "$startTime"] }
-        ]
-      }
+    }).select('startTime endTime note');
+
+    const conflictingBooking = existingBookings.find((b) => {
+      const existingSubCourt = extractSubCourtName(b.note);
+      // Khác thảm con thì cho phép đặt trùng giờ thoải mái
+      if (existingSubCourt !== targetSubCourt) return false;
+
+      const existStart = timeToMinutes(b.startTime);
+      const existEnd = timeToMinutes(b.endTime);
+      return startMinutes < existEnd && endMinutes > existStart;
     });
 
     if (conflictingBooking) {
       return res.status(409).json({
-        message: 'Khung giờ này đã có người đặt trước. Vui lòng chọn giờ khác!'
+        message: `Khung giờ này tại ${targetSubCourt.toUpperCase()} đã có người đặt trước. Vui lòng chọn giờ hoặc thảm khác!`,
       });
     }
 
     // 2. TÍNH TIỀN: Ưu tiên giá truyền từ Frontend, nếu không thì tự tính theo giờ sân
     const durationHours = req.body.durationHours || (endMinutes - startMinutes) / 60;
-    const totalPrice = req.body.totalPrice !== undefined
-      ? Number(req.body.totalPrice)
-      : Math.round(durationHours * court.pricePerHour);
+    const totalPrice =
+      req.body.totalPrice !== undefined
+        ? Number(req.body.totalPrice)
+        : Math.round(durationHours * court.pricePerHour);
 
     // 3. XÁC ĐỊNH NGƯỜI ĐẶT (ĐẶT HỘ KHÁCH HÀNG):
     let bookedBy = req.user._id;
@@ -154,7 +167,7 @@ exports.createBooking = async (req, res) => {
       if (searchConditions.length > 0) {
         const foundUser = await User.findOne({ $or: searchConditions });
         if (foundUser) {
-          bookedBy = foundUser._id; // Gán đơn này chính chủ cho tài khoản của khách
+          bookedBy = foundUser._id;
         }
       }
     }
@@ -168,35 +181,38 @@ exports.createBooking = async (req, res) => {
       durationHours,
       totalPrice,
       note,
-      status: 'CONFIRMED'
+      status: 'CONFIRMED',
     });
 
     // 4. TỰ ĐỘNG GỬI EMAIL HÓA ĐƠN CHI TIẾT VỀ GMAIL KHÁCH HÀNG:
     const customerAccount = await User.findById(bookedBy);
     const recipientEmail = (email && email.trim()) || customerAccount?.email;
 
-    // Bóc tách số thảm con từ note (ví dụ: "[Sân 2: 18:00 - 19:00]" => "Sân 2")
     const subCourtMatch = note ? note.match(/\[(Sân\s*\d+)/i) : null;
     const subCourtInfo = subCourtMatch ? subCourtMatch[1] : 'Sân tiêu chuẩn';
 
     if (recipientEmail) {
-      sendBookingConfirmationEmail({
-        toEmail: recipientEmail,
-        customerName: fullName || customerAccount?.fullName,
-        bookingId: booking._id,
-        courtName: court.name,
-        subCourtInfo,
-        bookingDate,
-        startTime,
-        endTime,
-        totalPrice
-      }).catch((err) => console.error('Lỗi gửi email xác nhận đặt sân:', err.message));
+      try {
+        await sendBookingConfirmationEmail({
+          toEmail: recipientEmail,
+          customerName: fullName || customerAccount?.fullName,
+          bookingId: booking._id,
+          courtName: court.name,
+          subCourtInfo,
+          bookingDate,
+          startTime,
+          endTime,
+          totalPrice,
+        });
+      } catch (mailErr) {
+        console.error('Lỗi gửi email xác nhận đặt sân:', mailErr.message);
+      }
     }
 
     res.status(201).json({
       success: true,
       message: 'Đặt sân thành công!',
-      data: booking
+      data: booking,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -208,7 +224,6 @@ exports.createBooking = async (req, res) => {
 // @access  Private (Customer)
 exports.getMyBookings = async (req, res) => {
   try {
-    // Tự động quét và hoàn tất các đơn quá hạn của user này
     await autoUpdateExpiredBookings({ user: req.user._id });
 
     const bookings = await Booking.find({ user: req.user._id })
@@ -228,7 +243,6 @@ exports.getAllBookings = async (req, res) => {
   try {
     const { date, courtId, status } = req.query;
 
-    // Tự động cập nhật toàn bộ các đơn quá hạn trong hệ thống
     await autoUpdateExpiredBookings();
 
     const filter = {};
@@ -258,7 +272,6 @@ exports.cancelBooking = async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy lịch đặt' });
     }
 
-    // Đảm bảo chỉ chính chủ hoặc Admin mới được hủy
     if (booking.user.toString() !== req.user._id.toString() && req.user.role !== 'ADMIN') {
       return res.status(403).json({ message: 'Bạn không có quyền hủy lịch này' });
     }
@@ -271,7 +284,6 @@ exports.cancelBooking = async (req, res) => {
       return res.status(400).json({ message: 'Trận đấu đã kết thúc, không thể hủy lịch' });
     }
 
-    // Kiểm tra điều kiện thời gian hủy đối với Customer: trước giờ bắt đầu tối thiểu 2 tiếng
     if (req.user.role !== 'ADMIN') {
       const bookingDateTime = new Date(`${booking.bookingDate}T${booking.startTime}:00`);
       const now = new Date();
@@ -279,7 +291,7 @@ exports.cancelBooking = async (req, res) => {
 
       if (diffHours < 2) {
         return res.status(400).json({
-          message: 'Chỉ được phép hủy lịch trước giờ chơi ít nhất 2 tiếng. Vui lòng liên hệ ban quản lý!'
+          message: 'Chỉ được phép hủy lịch trước giờ chơi ít nhất 2 tiếng. Vui lòng liên hệ ban quản lý!',
         });
       }
     }
