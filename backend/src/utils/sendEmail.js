@@ -50,23 +50,24 @@ const sendBookingConfirmationEmail = async ({
     </div>
   `;
 
-  // 1. Ưu tiên gửi qua HTTPS Google Apps Script (Chạy mượt trên Render Free Tier)
+  // 1. Gửi qua HTTPS Google Apps Script (Gửi tới bất kỳ email nào trên Render)
   if (process.env.APPS_SCRIPT_URL) {
     const response = await fetch(process.env.APPS_SCRIPT_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      redirect: 'follow',
       body: JSON.stringify({
-        to: toEmail,
+        to: toEmail.trim(),
         subject,
         html: htmlContent,
       }),
     });
     const text = await response.text();
-    console.log('Kết quả gửi mail qua HTTPS:', text);
+    console.log(`Đã gửi email tới [${toEmail}] qua Apps Script:`, text);
     return;
   }
 
-  // 2. Dự phòng SMTP Nodemailer (Khi chạy localhost)
+  // 2. Dự phòng SMTP khi chạy Localhost
   if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
     const transporter = nodemailer.createTransport({
       host: 'smtp.gmail.com',
@@ -78,13 +79,12 @@ const sendBookingConfirmationEmail = async ({
       },
     });
 
-    const info = await transporter.sendMail({
+    await transporter.sendMail({
       from: `"BADCourt Đặt Sân" <${process.env.EMAIL_USER}>`,
-      to: toEmail,
+      to: toEmail.trim(),
       subject,
       html: htmlContent,
     });
-    console.log('Đã gửi email qua SMTP:', info.messageId);
   }
 };
 

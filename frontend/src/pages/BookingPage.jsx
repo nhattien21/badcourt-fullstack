@@ -106,7 +106,7 @@ export default function BookingPage() {
     if (savedUser) {
       setFullName(savedUser.fullName || '');
       setPhoneNumber(savedUser.phoneNumber || '');
-      // Nếu không phải Admin đặt hộ thì tự điền sẵn Gmail của khách
+      // Nếu không phải Admin đặt hộ thì tự điền sẵn email của tài khoản (vẫn sửa sang email khác được)
       if (savedUser.role !== 'ADMIN') {
         setEmail(savedUser.email || '');
       }
@@ -297,8 +297,8 @@ export default function BookingPage() {
 
   const handleConfirm = async (e) => {
     e.preventDefault();
-    if (!fullName || !phoneNumber) {
-      alert('Vui lòng nhập đầy đủ Tên và Số điện thoại!');
+    if (!fullName.trim() || !phoneNumber.trim() || !email.trim()) {
+      alert('Vui lòng nhập đầy đủ Tên, Số điện thoại và Email nhận hóa đơn!');
       return;
     }
 
@@ -314,10 +314,10 @@ export default function BookingPage() {
           endTime: item.endTime,
           durationHours: parseFloat(item.hoursCount),
           totalPrice: item.price,
-          phoneNumber: phoneNumber,
-          fullName: fullName,
+          phoneNumber: phoneNumber.trim(),
+          fullName: fullName.trim(),
           email: email.trim(),
-          note: `Khách: ${fullName} - SĐT: ${phoneNumber} [${item.subName}: ${item.ranges}]`
+          note: `Khách: ${fullName.trim()} - SĐT: ${phoneNumber.trim()} [${item.subName}: ${item.ranges}]`
         };
         return axiosClient.post('/bookings', payload);
       });
@@ -331,8 +331,9 @@ export default function BookingPage() {
         bookingDate: date,
         timeRange: summaryList.map(s => `${s.subName} (${s.ranges})`).join(', '),
         totalPrice: totalPrice,
-        fullName,
-        phoneNumber
+        fullName: fullName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        email: email.trim()
       };
 
       sessionStorage.setItem('pending_payment', JSON.stringify(paymentData));
@@ -541,14 +542,18 @@ export default function BookingPage() {
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold uppercase mb-1">EMAIL NHẬN HÓA ĐƠN XÁC NHẬN</label>
+                <label className="block text-xs font-bold uppercase mb-1">EMAIL NHẬN HÓA ĐƠN XÁC NHẬN *</label>
                 <input
                   type="email"
-                  placeholder="Nhập Gmail để nhận hóa đơn (tùy chọn)"
+                  required
+                  placeholder="Nhập bất kỳ email nào để nhận hóa đơn xác nhận..."
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full bg-white text-gray-900 rounded-lg px-4 py-2.5 text-sm outline-none"
                 />
+                <p className="text-[11px] text-emerald-300 mt-1">
+                  Hóa đơn đặt sân sẽ được gửi trực tiếp tới địa chỉ email này.
+                </p>
               </div>
             </form>
 
