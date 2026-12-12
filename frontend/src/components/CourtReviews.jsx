@@ -13,7 +13,7 @@ export default function CourtReviews({ courtId }) {
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const isLoggedIn = Boolean(localStorage.getItem('token'));
+  const isLoggedIn = Boolean(localStorage.getItem('token') || localStorage.getItem('user'));
 
   const loadReviews = async () => {
     try {

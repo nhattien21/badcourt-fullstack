@@ -70,6 +70,7 @@ const getCourtSubCourts = (court) => {
     name: `Sân ${idx + 1}`
   }));
 };
+
 const getTodayDate = () => {
   const now = new Date();
   const year = now.getFullYear();
@@ -77,14 +78,14 @@ const getTodayDate = () => {
   const day = String(now.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
 };
+
 export default function BookingPage() {
   const { courtId } = useParams();
   const navigate = useNavigate();
   const dateInputRef = useRef(null);
 
   const [step, setStep] = useState(1);
-
-const [date, setDate] = useState(getTodayDate());
+  const [date, setDate] = useState(getTodayDate());
   const [currentClub, setCurrentClub] = useState(null);
   const [loading, setLoading] = useState(true);
   const [isPriceModalOpen, setIsPriceModalOpen] = useState(false);
@@ -96,14 +97,22 @@ const [date, setDate] = useState(getTodayDate());
 
   const [fullName, setFullName] = useState('');
   const [phoneNumber, setPhoneNumber] = useState('');
+  const [email, setEmail] = useState('');
   const [submitting, setSubmitting] = useState(false);
-useEffect(() => {
+
+  // Chỉ tự điền thông tin người dùng 1 lần duy nhất khi mở trang
+  useEffect(() => {
     const savedUser = JSON.parse(localStorage.getItem('user') || 'null');
     if (savedUser) {
       setFullName(savedUser.fullName || '');
       setPhoneNumber(savedUser.phoneNumber || '');
+      // Nếu không phải Admin đặt hộ thì tự điền sẵn Gmail của khách
+      if (savedUser.role !== 'ADMIN') {
+        setEmail(savedUser.email || '');
+      }
     }
   }, []);
+
   const fetchCourtAndBookings = async (isBackground = false) => {
     try {
       if (!isBackground) setLoading(true);
@@ -157,8 +166,6 @@ useEffect(() => {
       });
 
       setBookedMap(newBookedMap);
-
-      
     } catch (err) {
       console.error(err);
     } finally {
@@ -181,34 +188,25 @@ useEffect(() => {
   const basePricePerHour = currentClub ? currentClub.pricePerHour : 0;
   const isFree = basePricePerHour === 0;
 
-  // Xác định ngày đang chọn là Thứ mấy:
-  // new Date(date).getDay() trả về: 0 = Chủ Nhật, 6 = Thứ Bảy
   const selectedDayOfWeek = new Date(date + 'T00:00:00').getDay();
-  const isWeekend = selectedDayOfWeek === 0 || selectedDayOfWeek === 6; // T7 hoặc CN
+  const isWeekend = selectedDayOfWeek === 0 || selectedDayOfWeek === 6;
 
-  // 1. Khung giờ tối (18h - 22h): Cả tuần giữ nguyên giá mặc định niêm yết
   const fixedPeakPricePerHour = isFree ? 0 : basePricePerHour;
-
-  // 2. Khung giờ ban ngày (trước 18h):
-  // - T7 - CN: Giảm 10.000 đ/h so với giá mặc định
-  // - T2 - T6: Giảm 20.000 đ/h so với giá mặc định
   const fixedOffPeakPricePerHour = isFree
     ? 0
     : isWeekend
       ? Math.max(0, basePricePerHour - 10000)
       : Math.max(0, basePricePerHour - 20000);
 
-  // Tính giá mỗi ô 30 phút theo bảng Cố Định
   const getSlotPrice = (slotTimeStr) => {
     if (isFree) return 0;
     const hour = parseInt(slotTimeStr.split(':')[0], 10);
     const hourlyRate = hour >= 18 ? fixedPeakPricePerHour : fixedOffPeakPricePerHour;
-    return Math.round(hourlyRate / 2); // Mỗi slot 30 phút = 1/2 giá 1 giờ
+    return Math.round(hourlyRate / 2);
   };
 
   const getSlotKey = (subId, slotTimeStr) => `sub_${subId}_time_${slotTimeStr}`;
 
-  // KIỂM TRA THỜI GIAN THỰC ĐỂ KHÓA VÀ BÔI XÁM
   const isSlotPastRealTime = (slotTimeStr) => {
     const now = new Date();
     const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -224,7 +222,6 @@ useEffect(() => {
     return false;
   };
 
-  // Trạng thái ô
   const getSlotState = (subId, slotTimeStr) => {
     const key = getSlotKey(subId, slotTimeStr);
     if (selectedSlotKeys[key]) return 'selected';
@@ -255,7 +252,6 @@ useEffect(() => {
     return sum + getSlotPrice(timeStr);
   }, 0);
 
-  // Gom các slot 30 phút liên tiếp thành khoảng thời gian
   const getSelectedSummary = () => {
     const groups = {};
     activeKeys.forEach((key) => {
@@ -319,7 +315,8 @@ useEffect(() => {
           durationHours: parseFloat(item.hoursCount),
           totalPrice: item.price,
           phoneNumber: phoneNumber,
-          fullName: fullName, 
+          fullName: fullName,
+          email: email.trim(),
           note: `Khách: ${fullName} - SĐT: ${phoneNumber} [${item.subName}: ${item.ranges}]`
         };
         return axiosClient.post('/bookings', payload);
@@ -328,7 +325,6 @@ useEffect(() => {
       const responses = await Promise.all(bookingPromises);
       const firstCreated = responses[0]?.data?.data;
 
-      // Chuẩn bị dữ liệu để chuyển sang trang Thanh toán
       const paymentData = {
         bookingId: firstCreated?._id,
         courtName: currentClub?.name,
@@ -357,125 +353,125 @@ useEffect(() => {
   const summary = getSelectedSummary();
 
   return (
-    <div className="min-h-screen bg-[#064e2b] text-white flex flex-col justify-between select-none">
+    <div className="min-h-screen bg-[#064e2b] text-white pb-28 select-none">
       {step === 1 && (
-        <div className="flex-1 flex flex-col justify-between">
-          <div>
-            {/* Header thanh điều hướng */}
-            <div className="px-4 py-3 border-b border-emerald-800/60 flex items-center justify-between">
-              <button onClick={() => navigate('/')} className="p-1 hover:bg-white/10 rounded-full cursor-pointer">
-                <ArrowLeft className="w-6 h-6 text-white" />
-              </button>
+        <div>
+          {/* Header thanh điều hướng */}
+          <div className="px-4 py-3 border-b border-emerald-800/60 flex items-center justify-between">
+            <button onClick={() => navigate('/')} className="p-1 hover:bg-white/10 rounded-full cursor-pointer">
+              <ArrowLeft className="w-6 h-6 text-white" />
+            </button>
 
-              <div className="text-center">
-                <h1 className="text-base font-bold text-white uppercase tracking-wide">
-                  ĐẶT LỊCH THEO SÂN - TRỰC QUAN (NỬA GIỜ)
-                </h1>
-                <p className="text-xs text-amber-300 font-semibold">
-                  {currentClub?.name} ({subCourts.length} sân) • Mở cửa: {timeSlotsData.openH}:00 - {timeSlotsData.closeH}:00
-                </p>
-              </div>
-
-              {/* Nút chọn ngày */}
-              <div 
-                onClick={() => dateInputRef.current?.showPicker ? dateInputRef.current.showPicker() : dateInputRef.current?.focus()}
-                className="relative flex items-center bg-[#25734c] hover:bg-[#2d885a] px-3 py-1.5 rounded-lg cursor-pointer transition shadow"
-              >
-                <span className="text-xs font-bold text-white tracking-wider mr-2">
-                  {date.split('-').reverse().join('/')}
-                </span>
-                <CalendarIcon className="w-4 h-4 text-white" />
-                <input
-                  ref={dateInputRef}
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                />
-              </div>
+            <div className="text-center">
+              <h1 className="text-base font-bold text-white uppercase tracking-wide">
+                ĐẶT LỊCH THEO SÂN - TRỰC QUAN (NỬA GIỜ)
+              </h1>
+              <p className="text-xs text-amber-300 font-semibold">
+                {currentClub?.name} ({subCourts.length} sân) • Mở cửa: {timeSlotsData.openH}:00 - {timeSlotsData.closeH}:00
+              </p>
             </div>
 
-            {/* Chú thích màu sắc */}
-            <div className="px-4 py-2.5 bg-[#043b20] flex items-center gap-4 text-xs font-semibold flex-wrap">
-              <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-white border border-gray-300 rounded-xs"></span><span>Trống</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-[#ff6b6b] rounded-xs"></span><span>Đã đặt</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-[#9ca3af] rounded-xs"></span><span>Đã qua giờ (Khoá)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-[#d4edda] border border-gray-900 rounded-xs"></span><span>Đang chọn</span></div>
-
-              <button onClick={() => setIsPriceModalOpen(true)} className="underline text-emerald-300 ml-auto hover:text-white cursor-pointer font-bold">
-                Xem bảng giá chi tiết
-              </button>
-            </div>
-
-            <div className="bg-[#e8f5e9] text-[#b45309] text-xs py-2 px-4 text-center font-medium">
-              <span className="font-bold">Lưu ý:</span> Mỗi ô tương ứng 30 phút. Bạn có thể chọn lẻ 30 phút hoặc chọn nhiều ô liên tiếp để đặt 1h, 1h30, 2h...
-            </div>
-
-            {/* BẢNG LƯỚI KHUNG GIỜ NỬA TIẾNG (30 PHÚT) */}
-            <div className="overflow-x-auto bg-[#e8f5e9] border-b border-emerald-900 scrollbar-thin">
-              <div className="min-w-[1650px]">
-                {/* Dòng mốc thời gian */}
-                <div className="flex border-b border-emerald-300 bg-[#c8e6c9] text-[11px] text-gray-700 font-semibold py-1.5">
-                  <div className="w-20 flex-shrink-0 text-center font-bold">Thảm</div>
-                  {timeSlotsData.slots.map((slot) => (
-                    <div key={slot} className="w-12 flex-shrink-0 text-center border-l border-emerald-300/80">
-                      {slot}
-                    </div>
-                  ))}
-                </div>
-
-                {/* Các dòng thảm con */}
-                {subCourts.map((court) => (
-                  <div key={court.id} className="flex border-b border-gray-300 items-stretch h-10">
-                    <div className="w-20 flex-shrink-0 bg-[#dcfce7] text-gray-800 text-xs font-bold flex items-center justify-center border-r border-gray-300">
-                      {court.name}
-                    </div>
-
-                    {timeSlotsData.slots.map((slot) => {
-                      const state = getSlotState(court.id, slot);
-                      let cellClass = 'bg-white hover:bg-emerald-50 cursor-pointer border-r border-gray-300';
-                      if (state === 'locked') cellClass = 'bg-[#a3a3a3] border-r border-gray-400 cursor-not-allowed';
-                      if (state === 'booked') cellClass = 'bg-[#ff6b6b] border-r border-red-300 cursor-not-allowed pointer-events-none';
-                      if (state === 'selected') cellClass = 'bg-[#d4edda] text-emerald-900 border-2 border-gray-900 cursor-pointer font-bold';
-
-                      return (
-                        <div
-                          key={slot}
-                          onClick={() => handleToggleSlot(court.id, slot)}
-                          title={`${court.name}: ${slot} (${state})`}
-                          className={`w-12 flex-shrink-0 transition-colors ${cellClass}`}
-                        />
-                      );
-                    })}
-                  </div>
-                ))}
-              </div>
+            {/* Nút chọn ngày */}
+            <div
+              onClick={() => dateInputRef.current?.showPicker ? dateInputRef.current.showPicker() : dateInputRef.current?.focus()}
+              className="relative flex items-center bg-[#25734c] hover:bg-[#2d885a] px-3 py-1.5 rounded-lg cursor-pointer transition shadow"
+            >
+              <span className="text-xs font-bold text-white tracking-wider mr-2">
+                {date.split('-').reverse().join('/')}
+              </span>
+              <CalendarIcon className="w-4 h-4 text-white" />
+              <input
+                ref={dateInputRef}
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+              />
             </div>
           </div>
 
-          {/* Thanh tổng kết dưới đáy */}
-          <div className="bg-[#043b20] border-t border-emerald-800 shadow-xl">
-            <div className="flex justify-between items-center px-6 py-2.5 text-sm font-bold">
-              <div>
-                Tổng thời gian: <span className="text-white text-base">{totalHoursFloat} tiếng</span> ({totalSlotsCount} ô / {summary.length} sân)
-              </div>
-              <div>
-                Tổng tiền: <span className="text-white text-base">{totalPrice.toLocaleString('vi-VN')} đ</span>
-              </div>
-            </div>
+          {/* Chú thích màu sắc */}
+          <div className="px-4 py-2.5 bg-[#043b20] flex items-center gap-4 text-xs font-semibold flex-wrap">
+            <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-white border border-gray-300 rounded-xs"></span><span>Trống</span></div>
+            <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-[#ff6b6b] rounded-xs"></span><span>Đã đặt</span></div>
+            <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-[#9ca3af] rounded-xs"></span><span>Đã qua giờ (Khoá)</span></div>
+            <div className="flex items-center gap-1.5"><span className="w-4 h-4 bg-[#d4edda] border border-gray-900 rounded-xs"></span><span>Đang chọn</span></div>
 
-            <div className="px-4 pb-3">
-              <button
-                disabled={totalSlotsCount === 0}
-                onClick={() => setStep(2)}
-                className={`w-full py-3.5 rounded-lg font-bold text-sm uppercase tracking-wider shadow transition ${
-                  totalSlotsCount > 0
-                    ? 'bg-[#e69b24] hover:bg-[#cf8819] text-white cursor-pointer'
-                    : 'bg-gray-500 text-gray-300 cursor-not-allowed'
-                }`}
-              >
-                TIẾP THEO
-              </button>
+            <button onClick={() => setIsPriceModalOpen(true)} className="underline text-emerald-300 ml-auto hover:text-white cursor-pointer font-bold">
+              Xem bảng giá chi tiết
+            </button>
+          </div>
+
+          <div className="bg-[#e8f5e9] text-[#b45309] text-xs py-2 px-4 text-center font-medium">
+            <span className="font-bold">Lưu ý:</span> Mỗi ô tương ứng 30 phút. Bạn có thể chọn lẻ 30 phút hoặc chọn nhiều ô liên tiếp để đặt 1h, 1h30, 2h...
+          </div>
+
+          {/* BẢNG LƯỚI KHUNG GIỜ NỬA TIẾNG (30 PHÚT) */}
+          <div className="overflow-x-auto bg-[#e8f5e9] border-b border-emerald-900 scrollbar-thin">
+            <div className="min-w-[1650px]">
+              {/* Dòng mốc thời gian */}
+              <div className="flex border-b border-emerald-300 bg-[#c8e6c9] text-[11px] text-gray-700 font-semibold py-1.5">
+                <div className="w-20 flex-shrink-0 text-center font-bold">Thảm</div>
+                {timeSlotsData.slots.map((slot) => (
+                  <div key={slot} className="w-12 flex-shrink-0 text-center border-l border-emerald-300/80">
+                    {slot}
+                  </div>
+                ))}
+              </div>
+
+              {/* Các dòng thảm con */}
+              {subCourts.map((court) => (
+                <div key={court.id} className="flex border-b border-gray-300 items-stretch h-10">
+                  <div className="w-20 flex-shrink-0 bg-[#dcfce7] text-gray-800 text-xs font-bold flex items-center justify-center border-r border-gray-300">
+                    {court.name}
+                  </div>
+
+                  {timeSlotsData.slots.map((slot) => {
+                    const state = getSlotState(court.id, slot);
+                    let cellClass = 'bg-white hover:bg-emerald-50 cursor-pointer border-r border-gray-300';
+                    if (state === 'locked') cellClass = 'bg-[#a3a3a3] border-r border-gray-400 cursor-not-allowed';
+                    if (state === 'booked') cellClass = 'bg-[#ff6b6b] border-r border-red-300 cursor-not-allowed pointer-events-none';
+                    if (state === 'selected') cellClass = 'bg-[#d4edda] text-emerald-900 border-2 border-gray-900 cursor-pointer font-bold';
+
+                    return (
+                      <div
+                        key={slot}
+                        onClick={() => handleToggleSlot(court.id, slot)}
+                        title={`${court.name}: ${slot} (${state})`}
+                        className={`w-12 flex-shrink-0 transition-colors ${cellClass}`}
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Thanh tổng kết & nút Tiếp theo nằm sát ngay bên dưới bảng sân */}
+          <div className="max-w-7xl mx-auto px-4 mt-4">
+            <div className="bg-[#043b20] border border-emerald-800 rounded-xl shadow-xl overflow-hidden">
+              <div className="flex flex-wrap justify-between items-center gap-2 px-5 py-3 text-sm font-bold">
+                <div>
+                  Tổng thời gian: <span className="text-white text-base">{totalHoursFloat} tiếng</span> ({totalSlotsCount} ô / {summary.length} sân)
+                </div>
+                <div>
+                  Tổng tiền: <span className="text-amber-400 text-base">{totalPrice.toLocaleString('vi-VN')} đ</span>
+                </div>
+              </div>
+
+              <div className="px-4 pb-4">
+                <button
+                  disabled={totalSlotsCount === 0}
+                  onClick={() => setStep(2)}
+                  className={`w-full py-3.5 rounded-lg font-bold text-sm uppercase tracking-wider shadow transition ${
+                    totalSlotsCount > 0
+                      ? 'bg-[#e69b24] hover:bg-[#cf8819] text-white cursor-pointer'
+                      : 'bg-gray-500 text-gray-300 cursor-not-allowed'
+                  }`}
+                >
+                  TIẾP THEO
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -483,92 +479,100 @@ useEffect(() => {
 
       {/* BƯỚC 2: XÁC NHẬN VÀ THANH TOÁN */}
       {step === 2 && (
-        <div className="flex-1 flex flex-col justify-between">
-          <div>
-            <div className="px-4 py-3 border-b border-emerald-800 flex items-center justify-between">
-              <button onClick={() => setStep(1)} className="p-1 hover:bg-white/10 rounded-full cursor-pointer">
-                <ArrowLeft className="w-6 h-6 text-white" />
-              </button>
-              <h1 className="text-base font-bold uppercase tracking-wide">XÁC NHẬN THÔNG TIN ĐẶT SÂN</h1>
-              <div className="w-6"></div>
-            </div>
-
-            <div className="p-4 max-w-2xl mx-auto space-y-4">
-              <div className="bg-[#033b20] p-4 rounded-xl border border-emerald-800 space-y-3">
-                <h3 className="font-bold text-amber-300 text-sm">🏟️ {currentClub?.name}</h3>
-                <p className="text-xs text-gray-300">Địa chỉ: {currentClub?.description}</p>
-                <p className="text-xs text-gray-300">Ngày đặt: <span className="font-semibold text-white">{date}</span></p>
-
-                <div className="pt-2 border-t border-emerald-900/80 space-y-2">
-                  <div className="flex justify-between items-center text-xs font-bold text-emerald-300 uppercase">
-                    <span>CHI TIẾT SỐ SÂN & KHUNG GIỜ ĐÃ CHỌN ({summary.length} sân):</span>
-                  </div>
-
-                  {summary.map((item, idx) => (
-                    <div key={idx} className="flex justify-between items-center text-xs bg-emerald-950/70 p-2.5 rounded-lg border border-emerald-800/60 shadow-xs">
-                      <div className="flex items-center gap-2">
-                        <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-                        <span className="font-bold text-amber-300 text-sm">{item.subName}:</span>
-                        <span className="text-white font-medium">{item.ranges} ({item.hoursCount}h)</span>
-                      </div>
-                      <span className="font-bold text-amber-300 text-sm">{item.price.toLocaleString('vi-VN')} đ</span>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="pt-2 border-t border-emerald-800 flex justify-between text-sm font-bold">
-                  <span>Tổng thời gian: {totalHoursFloat} tiếng</span>
-                  <span className="text-amber-400 text-base">{totalPrice.toLocaleString('vi-VN')} đ</span>
-                </div>
-              </div>
-
-              <form onSubmit={handleConfirm} id="confirmForm" className="space-y-3">
-                <div>
-                  <label className="block text-xs font-bold uppercase mb-1">TÊN CỦA BẠN</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Nhập họ và tên"
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="w-full bg-white text-gray-900 rounded-lg px-4 py-2.5 text-sm outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold uppercase mb-1">SỐ ĐIỆN THOẠI</label>
-                  <input
-                    type="tel"
-                    required
-                    placeholder="Nhập số điện thoại"
-                    value={phoneNumber}
-                    onChange={(e) => setPhoneNumber(e.target.value)}
-                    className="w-full bg-white text-gray-900 rounded-lg px-4 py-2.5 text-sm outline-none"
-                  />
-                </div>
-              </form>
-
-              <div className="bg-[#033b20] border border-emerald-700/60 rounded-xl p-4 text-xs space-y-2">
-                <div className="flex items-center gap-1.5 text-amber-400 font-bold text-sm">
-                  <span>⚠️ Lưu ý:</span>
-                </div>
-                <ul className="text-gray-200 space-y-1.5 list-disc pl-4 leading-relaxed">
-                  <li>Việc thanh toán được thực hiện trực tiếp giữa bạn và chủ sân.</li>
-                  <li>BADCourt đóng vai trò kết nối, hỗ trợ bạn tìm và đặt sân dễ dàng hơn.</li>
-                  <li>Mỗi sân có thể có quy định và chính sách riêng, hãy dành chút thời gian đọc kỹ để đảm bảo quyền lợi cho bạn nhé!</li>
-                </ul>
-              </div>
-            </div>
+        <div>
+          <div className="px-4 py-3 border-b border-emerald-800 flex items-center justify-between">
+            <button onClick={() => setStep(1)} className="p-1 hover:bg-white/10 rounded-full cursor-pointer">
+              <ArrowLeft className="w-6 h-6 text-white" />
+            </button>
+            <h1 className="text-base font-bold uppercase tracking-wide">XÁC NHẬN THÔNG TIN ĐẶT SÂN</h1>
+            <div className="w-6"></div>
           </div>
 
-          <div className="p-4 bg-[#064e2b] max-w-2xl mx-auto w-full">
-            <button
-              type="submit"
-              form="confirmForm"
-              disabled={submitting}
-              className="w-full bg-[#e69b24] hover:bg-[#cf8819] text-white py-3.5 rounded-lg font-bold text-sm uppercase shadow transition cursor-pointer"
-            >
-              {submitting ? 'ĐANG LƯU VÀO HỆ THỐNG...' : 'XÁC NHẬN & THANH TOÁN'}
-            </button>
+          <div className="p-4 max-w-2xl mx-auto space-y-4">
+            <div className="bg-[#033b20] p-4 rounded-xl border border-emerald-800 space-y-3">
+              <h3 className="font-bold text-amber-300 text-sm">🏟️ {currentClub?.name}</h3>
+              <p className="text-xs text-gray-300">Địa chỉ: {currentClub?.description}</p>
+              <p className="text-xs text-gray-300">Ngày đặt: <span className="font-semibold text-white">{date}</span></p>
+
+              <div className="pt-2 border-t border-emerald-900/80 space-y-2">
+                <div className="flex justify-between items-center text-xs font-bold text-emerald-300 uppercase">
+                  <span>CHI TIẾT SỐ SÂN & KHUNG GIỜ ĐÃ CHỌN ({summary.length} sân):</span>
+                </div>
+
+                {summary.map((item, idx) => (
+                  <div key={idx} className="flex justify-between items-center text-xs bg-emerald-950/70 p-2.5 rounded-lg border border-emerald-800/60 shadow-xs">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+                      <span className="font-bold text-amber-300 text-sm">{item.subName}:</span>
+                      <span className="text-white font-medium">{item.ranges} ({item.hoursCount}h)</span>
+                    </div>
+                    <span className="font-bold text-amber-300 text-sm">{item.price.toLocaleString('vi-VN')} đ</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="pt-2 border-t border-emerald-800 flex justify-between text-sm font-bold">
+                <span>Tổng thời gian: {totalHoursFloat} tiếng</span>
+                <span className="text-amber-400 text-base">{totalPrice.toLocaleString('vi-VN')} đ</span>
+              </div>
+            </div>
+
+            <form onSubmit={handleConfirm} id="confirmForm" className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold uppercase mb-1">TÊN CỦA BẠN</label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Nhập họ và tên"
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  className="w-full bg-white text-gray-900 rounded-lg px-4 py-2.5 text-sm outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase mb-1">SỐ ĐIỆN THOẠI</label>
+                <input
+                  type="tel"
+                  required
+                  placeholder="Nhập số điện thoại"
+                  value={phoneNumber}
+                  onChange={(e) => setPhoneNumber(e.target.value)}
+                  className="w-full bg-white text-gray-900 rounded-lg px-4 py-2.5 text-sm outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold uppercase mb-1">EMAIL NHẬN HÓA ĐƠN XÁC NHẬN</label>
+                <input
+                  type="email"
+                  placeholder="Nhập Gmail để nhận hóa đơn (tùy chọn)"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="w-full bg-white text-gray-900 rounded-lg px-4 py-2.5 text-sm outline-none"
+                />
+              </div>
+            </form>
+
+            <div className="bg-[#033b20] border border-emerald-700/60 rounded-xl p-4 text-xs space-y-2">
+              <div className="flex items-center gap-1.5 text-amber-400 font-bold text-sm">
+                <span>⚠️ Lưu ý:</span>
+              </div>
+              <ul className="text-gray-200 space-y-1.5 list-disc pl-4 leading-relaxed">
+                <li>Việc thanh toán được thực hiện trực tiếp giữa bạn và chủ sân.</li>
+                <li>BADCourt đóng vai trò kết nối, hỗ trợ bạn tìm và đặt sân dễ dàng hơn.</li>
+                <li>Mỗi sân có thể có quy định và chính sách riêng, hãy dành chút thời gian đọc kỹ để đảm bảo quyền lợi cho bạn nhé!</li>
+              </ul>
+            </div>
+
+            <div className="pt-2">
+              <button
+                type="submit"
+                form="confirmForm"
+                disabled={submitting}
+                className="w-full bg-[#e69b24] hover:bg-[#cf8819] text-white py-3.5 rounded-lg font-bold text-sm uppercase shadow transition cursor-pointer"
+              >
+                {submitting ? 'ĐANG LƯU VÀO HỆ THỐNG...' : 'XÁC NHẬN & THANH TOÁN'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -577,21 +581,19 @@ useEffect(() => {
       {isPriceModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="bg-white text-gray-800 w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl animate-in fade-in duration-200">
-            {/* Header Modal */}
             <div className="bg-[#1b6b3e] text-white px-5 py-4 flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-base">Bảng Giá Đặt Cố Định</h3>
                 <p className="text-xs text-emerald-100 font-medium">{currentClub?.name}</p>
               </div>
-              <button 
-                onClick={() => setIsPriceModalOpen(false)} 
+              <button
+                onClick={() => setIsPriceModalOpen(false)}
                 className="p-1.5 hover:bg-white/20 rounded-full cursor-pointer transition"
               >
                 <X className="w-5 h-5 text-white" />
               </button>
             </div>
 
-            {/* Nội dung bảng giá */}
             <div className="p-5 space-y-4">
               <div className="text-xs text-gray-600 flex items-center justify-between pb-2 border-b border-gray-100">
                 <span>⏰ Giờ mở cửa: <strong className="text-emerald-700">{timeSlotsData.openH}:00 - {timeSlotsData.closeH}:00</strong></span>
@@ -617,7 +619,6 @@ useEffect(() => {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-gray-200">
-                      {/* Dòng mặc định */}
                       <tr className="bg-gray-50/70">
                         <td colSpan={2} className="py-2 px-3 text-left font-bold text-gray-700">Mặc định</td>
                         <td className="py-2 px-2 border-l border-gray-200 font-semibold text-gray-700">
@@ -628,7 +629,6 @@ useEffect(() => {
                         </td>
                       </tr>
 
-                      {/* T2 - T6 */}
                       <tr className={!isWeekend ? 'bg-emerald-50/50 font-semibold' : ''}>
                         <td className="py-3 px-2 border-r border-gray-200 font-bold text-emerald-800" rowSpan={2}>T2 - T6</td>
                         <td className="py-2 px-3 text-left">18h - 22h</td>
@@ -649,7 +649,6 @@ useEffect(() => {
                         </td>
                       </tr>
 
-                      {/* T7 - CN */}
                       <tr className={isWeekend ? 'bg-emerald-50/50 font-semibold' : ''}>
                         <td className="py-3 px-2 border-r border-gray-200 font-bold text-emerald-800" rowSpan={2}>T7 - CN</td>
                         <td className="py-2 px-3 text-left">18h - 22h</td>
@@ -675,8 +674,8 @@ useEffect(() => {
               )}
 
               <div className="pt-1">
-                <button 
-                  onClick={() => setIsPriceModalOpen(false)} 
+                <button
+                  onClick={() => setIsPriceModalOpen(false)}
                   className="w-full bg-[#1b6b3e] hover:bg-[#155330] text-white font-bold text-xs py-3 rounded-xl shadow transition cursor-pointer"
                 >
                   ĐÃ HIỂU & TIẾP TỤC ĐẶT
