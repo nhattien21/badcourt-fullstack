@@ -57,65 +57,82 @@ export default function CourtReviews({ courtId }) {
     }
   };
 
-  const renderStars = (value, onSelect = null) => (
-    <div className="flex items-center gap-1">
+  const renderStars = (value, onSelect = null, sizeClass = 'w-5 h-5') => (
+    <div className="flex items-center gap-1.5 flex-shrink-0">
       {[1, 2, 3, 4, 5].map((star) => (
         <Star
           key={star}
           onClick={() => onSelect && onSelect(star)}
-          className={`w-4 h-4 ${
+          className={`${sizeClass} ${
             star <= value ? 'fill-amber-400 text-amber-400' : 'text-gray-300'
-          } ${onSelect ? 'cursor-pointer hover:scale-110 transition' : ''}`}
+          } ${onSelect ? 'cursor-pointer hover:scale-110 transition-transform' : ''}`}
         />
       ))}
     </div>
   );
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 space-y-6 text-gray-800">
-      {/* Tổng quan điểm đánh giá */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-gray-100">
+    <div className="space-y-5 text-gray-800">
+      {/* Tiêu đề & Bảng điểm tổng hợp */}
+      <div className="space-y-3">
         <div>
-          <h3 className="text-lg font-bold text-gray-900">Đánh giá & Nhận xét thực tế</h3>
+          <h3 className="text-base font-bold text-gray-900">Đánh giá & Nhận xét thực tế</h3>
           <p className="text-xs text-gray-500 mt-0.5">
             Chỉ hiển thị đánh giá từ người chơi đã hoàn thành trận đấu tại sân
           </p>
         </div>
 
-        <div className="flex items-center gap-4 bg-emerald-50 px-4 py-2.5 rounded-xl">
-          <div className="text-center">
-            <span className="text-2xl font-extrabold text-emerald-700">{stats.avgRating || '0.0'}</span>
-            <span className="text-xs text-gray-500">/5</span>
-            <div className="mt-0.5">{renderStars(Math.round(stats.avgRating))}</div>
+        <div className="bg-emerald-50 border border-emerald-100 rounded-2xl p-4 flex items-center justify-between gap-3">
+          {/* Điểm trung bình bên trái */}
+          <div className="flex flex-col items-center justify-center pr-3 border-r border-emerald-200 flex-shrink-0">
+            <div className="flex items-baseline">
+              <span className="text-3xl font-extrabold text-emerald-700">{stats.avgRating || '0.0'}</span>
+              <span className="text-xs font-semibold text-gray-500 ml-0.5">/5</span>
+            </div>
+            <div className="mt-1">{renderStars(Math.round(stats.avgRating), null, 'w-4 h-4')}</div>
+            <span className="text-[11px] text-gray-500 mt-1">({stats.totalReviews} lượt đánh giá)</span>
           </div>
-          <div className="text-xs text-gray-600 border-l border-emerald-200 pl-4 space-y-1">
-            <div>Chất lượng thảm: <strong className="text-emerald-800">{stats.avgCarpet}/5 ⭐</strong></div>
-            <div>Hệ thống ánh sáng: <strong className="text-emerald-800">{stats.avgLighting}/5 ⭐</strong></div>
-            <div className="text-gray-400">({stats.totalReviews} lượt đánh giá)</div>
+
+          {/* Chi tiết thảm & ánh sáng bên phải */}
+          <div className="flex-1 space-y-2 text-xs text-gray-700">
+            <div className="flex items-center justify-between bg-white/80 px-3 py-2 rounded-xl">
+              <span className="font-medium">Chất lượng thảm:</span>
+              <span className="font-bold text-emerald-800 flex items-center gap-1 whitespace-nowrap">
+                {stats.avgCarpet}/5 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+              </span>
+            </div>
+            <div className="flex items-center justify-between bg-white/80 px-3 py-2 rounded-xl">
+              <span className="font-medium">Hệ thống ánh sáng:</span>
+              <span className="font-bold text-emerald-800 flex items-center gap-1 whitespace-nowrap">
+                {stats.avgLighting}/5 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
+              </span>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Form đánh giá (Chỉ mở khóa nếu có đơn COMPLETED) */}
+      {/* Form đánh giá (Xếp dọc 3 hàng rõ ràng, không bị tràn sao) */}
       {canReview ? (
-        <form onSubmit={handleSubmit} className="bg-gray-50 p-4 rounded-xl border border-gray-200 space-y-3">
-          <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-700">
-            <ShieldCheck className="w-4 h-4" />
+        <form onSubmit={handleSubmit} className="bg-gray-50 p-4 rounded-2xl border border-gray-200 space-y-3.5">
+          <div className="flex items-start gap-2 text-xs font-bold text-emerald-700 leading-relaxed">
+            <ShieldCheck className="w-4 h-4 flex-shrink-0 mt-0.5" />
             <span>Bạn đã trải nghiệm sân này — Hãy chia sẻ đánh giá của bạn:</span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-semibold">
-            <div className="bg-white p-2.5 rounded-lg border border-gray-200 flex items-center justify-between">
-              <span>Đánh giá chung:</span>
-              {renderStars(rating, setRating)}
+          <div className="space-y-2.5">
+            <div className="bg-white px-3.5 py-2.5 rounded-xl border border-gray-200 flex items-center justify-between">
+              <span className="text-sm font-semibold text-gray-800">Đánh giá chung</span>
+              {renderStars(rating, setRating, 'w-6 h-6')}
             </div>
-            <div className="bg-white p-2.5 rounded-lg border border-gray-200 flex items-center justify-between">
-              <span>Chất lượng thảm:</span>
-              {renderStars(carpetRating, setCarpetRating)}
+
+            <div className="bg-white px-3.5 py-2.5 rounded-xl border border-gray-200 flex items-center justify-between">
+              <span className="text-sm font-semibold text-gray-800">Chất lượng thảm</span>
+              {renderStars(carpetRating, setCarpetRating, 'w-6 h-6')}
             </div>
-            <div className="bg-white p-2.5 rounded-lg border border-gray-200 flex items-center justify-between">
-              <span>Ánh sáng sân:</span>
-              {renderStars(lightingRating, setLightingRating)}
+
+            <div className="bg-white px-3.5 py-2.5 rounded-xl border border-gray-200 flex items-center justify-between">
+              <span className="text-sm font-semibold text-gray-800">Ánh sáng sân</span>
+              {renderStars(lightingRating, setLightingRating, 'w-6 h-6')}
             </div>
           </div>
 
@@ -125,20 +142,20 @@ export default function CourtReviews({ courtId }) {
             value={comment}
             onChange={(e) => setComment(e.target.value)}
             placeholder="Nhận xét về độ bám thảm, độ chói của đèn, không gian thoáng mát..."
-            className="w-full bg-white border border-gray-200 rounded-xl p-3 text-xs outline-none focus:border-emerald-600"
+            className="w-full bg-white border border-gray-200 rounded-xl p-3.5 text-sm outline-none focus:border-emerald-600 leading-relaxed"
           />
 
           <button
             type="submit"
             disabled={submitting}
-            className="bg-[#064e2b] hover:bg-emerald-800 text-white text-xs font-bold px-5 py-2.5 rounded-xl transition cursor-pointer"
+            className="w-full bg-[#064e2b] hover:bg-emerald-800 text-white text-sm font-bold py-3 rounded-xl transition cursor-pointer shadow-xs"
           >
-            {submitting ? 'Đang gửi...' : 'Gửi Đánh Giá'}
+            {submitting ? 'Đang gửi đánh giá...' : 'Gửi Đánh Giá'}
           </button>
         </form>
       ) : (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-center gap-2.5 text-xs text-amber-800">
-          <Lock className="w-4 h-4 flex-shrink-0 text-amber-600" />
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-amber-800 leading-relaxed">
+          <Lock className="w-4 h-4 flex-shrink-0 text-amber-600 mt-0.5" />
           <span>
             Tính năng viết đánh giá chỉ mở khóa đối với tài khoản đã đặt và <strong>hoàn thành lượt chơi (COMPLETED)</strong> tại cụm sân này.
           </span>
@@ -151,22 +168,24 @@ export default function CourtReviews({ courtId }) {
           <p className="text-center text-xs text-gray-400 py-4">Chưa có đánh giá nào cho sân này.</p>
         ) : (
           reviews.map((rev) => (
-            <div key={rev._id} className="p-4 rounded-xl border border-gray-100 bg-gray-50/60 space-y-1.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
+            <div key={rev._id} className="p-4 rounded-2xl border border-gray-100 bg-gray-50/80 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
                   <span className="font-bold text-sm text-gray-900">{rev.user?.fullName || 'Người chơi'}</span>
                   <span className="text-[10px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-semibold">
                     Đã chơi tại sân
                   </span>
                 </div>
-                {renderStars(rev.rating)}
+                {renderStars(rev.rating, null, 'w-4 h-4')}
               </div>
-              <div className="text-[11px] text-gray-500 flex gap-4">
-                <span>Thảm sân: <strong>{rev.carpetRating}/5</strong></span>
-                <span>Ánh sáng: <strong>{rev.lightingRating}/5</strong></span>
+
+              <div className="text-xs text-gray-500 flex flex-wrap gap-x-4 gap-y-1">
+                <span>Thảm: <strong className="text-gray-700">{rev.carpetRating}/5</strong></span>
+                <span>Ánh sáng: <strong className="text-gray-700">{rev.lightingRating}/5</strong></span>
                 <span>{new Date(rev.createdAt).toLocaleDateString('vi-VN')}</span>
               </div>
-              <p className="text-xs text-gray-700 leading-relaxed pt-1">{rev.comment}</p>
+
+              <p className="text-sm text-gray-700 leading-relaxed pt-1">{rev.comment}</p>
             </div>
           ))
         )}
