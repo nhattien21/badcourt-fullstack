@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
+import CourtReviews from '../components/CourtReviews';
 import { 
   Search, Heart, Share2, ArrowLeft, Star, MapPin, 
   Clock, Phone, Copy, Check, SlidersHorizontal, RotateCcw, ChevronDown,
-  Calendar as CalendarIcon, Navigation
+  Calendar as CalendarIcon, Navigation, X
 } from 'lucide-react';
 
 const PROVINCES = [
@@ -43,7 +44,7 @@ const removeAccents = (str) => {
 };
 
 const CITY_ALIASES = {
-  'TP Hồ Chí Minh': ['hồ chí minh', 'ho chi minh', 'tp.hcm', 'tphcm', 'hcm', 'sài gòn', 'sai gon'],
+  'TP Hồ Chí Minh': ['hồ chí minh', 'ho chi minh', 'tp.hcm', 'tphcm', 'hcm', 'sài gòn', 'sai gon', 'sg'],
   'TP Hà Nội': ['hà nội', 'ha noi', 'hn'],
   'Đà Nẵng': ['đà nẵng', 'da nang'],
   'Hải Phòng': ['hải phòng', 'hai phong'],
@@ -285,6 +286,9 @@ function TimeWheelPickerModal({ isOpen, initialTime = '13:30', onCancel, onDone 
 export default function Home() {
   const [courts, setCourts] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
+  const [priceFilter, setPriceFilter] = useState('ALL'); // ALL | FREE | UNDER_80 | ABOVE_80
+  const [sortBy, setSortBy] = useState('DEFAULT'); // DEFAULT | PRICE_ASC | PRICE_DESC | RATING_DESC | DISTANCE_ASC
+
   const [selectedCourt, setSelectedCourt] = useState(null);
   const [activeTab, setActiveTab] = useState('dichvu'); 
   const [copied, setCopied] = useState(false);
@@ -315,7 +319,7 @@ export default function Home() {
     const fetchCourts = async () => {
       try {
         const res = await axiosClient.get('/courts');
-        setCourts(res.data.data);
+        setCourts(res.data.data || []);
       } catch (err) {
         console.error('Lỗi lấy danh sách sân:', err);
       }
@@ -339,6 +343,8 @@ export default function Home() {
     setSelectedDistrict('Tất cả Phường/Xã');
     setDistance(20);
     setSearchTerm('');
+    setPriceFilter('ALL');
+    setSortBy('DEFAULT');
   };
 
   useEffect(() => {
@@ -352,39 +358,74 @@ export default function Home() {
     navigate('/');
   };
 
-  const filteredCourts = courts.filter((court) => {
+  // LOGIC TÌM KIẾM THÔNG MINH (KHÔNG DẤU, ĐA TỪ KHÓA, LỌC GIÁ & SẮP XẾP)
+  const filteredCourts = useMemo(() => {
     const rawSearch = removeAccents(searchTerm.trim());
-    const courtContent = removeAccents(`${court.name} ${court.description || ''}`);
+    const searchTokens = rawSearch.split(/\s+/).filter(Boolean);
 
-    if (rawSearch) {
-      const isSearchHCM = ['tphcm', 'tp.hcm', 'hcm', 'ho chi minh'].some(k => rawSearch.includes(k));
-      const hasCourtHCM = ['tphcm', 'tp.hcm', 'hcm', 'ho chi minh', 'sai gon'].some(k => courtContent.includes(k));
-      const matchKeyword = courtContent.includes(rawSearch) || (isSearchHCM && hasCourtHCM);
-      if (!matchKeyword) return false;
-    }
+    return courts
+      .filter((court) => {
+        const courtContent = removeAccents(
+          `${court.name || ''} ${court.address || ''} ${court.description || ''} ${court.type || ''}`
+        );
 
-    if (scheduleType === 'san_trong' && court.status === 'MAINTENANCE') return false;
-    if (scheduleType === 'su_kien' && court.pricePerHour === 0) return false;
+        // 1. Tìm đa từ khóa thông minh (từng từ đều phải xuất hiện, hỗ trợ bí danh thành phố)
+        if (searchTokens.length > 0) {
+          const isMatchAllTokens = searchTokens.every((token) => {
+            if (['tphcm', 'tp.hcm', 'hcm', 'sg'].includes(token)) {
+              return ['tphcm', 'tp.hcm', 'hcm', 'ho chi minh', 'sai gon'].some((k) => courtContent.includes(k));
+            }
+            if (token === 'hn') {
+              return ['ha noi', 'hn'].some((k) => courtContent.includes(k));
+            }
+            return courtContent.includes(token);
+          });
+          if (!isMatchAllTokens) return false;
+        }
 
-    if (filterMode === 'khuvuc' && selectedCity !== 'Tất cả khu vực') {
-      const aliases = CITY_ALIASES[selectedCity] || [removeAccents(selectedCity.replace('TP ', ''))];
-      const matchCity = aliases.some((alias) => courtContent.includes(removeAccents(alias)));
-      if (!matchCity) return false;
+        // 2. Lọc nhanh theo phân khúc giá
+        const price = Number(court.pricePerHour || 0);
+        if (priceFilter === 'FREE' && price !== 0) return false;
+        if (priceFilter === 'UNDER_80' && (price === 0 || price > 80000)) return false;
+        if (priceFilter === 'ABOVE_80' && price <= 80000) return false;
 
-      if (selectedDistrict !== 'Tất cả Phường/Xã') {
-        const distKey = removeAccents(selectedDistrict);
-        const matchDistrict = courtContent.includes(distKey);
-        if (!matchDistrict) return false;
-      }
-    }
+        // 3. Lọc theo loại lịch
+        if (scheduleType === 'san_trong' && court.status === 'MAINTENANCE') return false;
+        if (scheduleType === 'su_kien' && court.pricePerHour === 0) return false;
 
-    if (filterMode === 'khoangcach') {
-      const dist = getCourtDistance(court);
-      if (dist > parseFloat(distance)) return false;
-    }
+        // 4. Lọc theo khu vực Tỉnh/Thành & Quận/Huyện
+        if (filterMode === 'khuvuc' && selectedCity !== 'Tất cả khu vực') {
+          const aliases = CITY_ALIASES[selectedCity] || [removeAccents(selectedCity.replace('TP ', ''))];
+          const matchCity = aliases.some((alias) => courtContent.includes(removeAccents(alias)));
+          if (!matchCity) return false;
 
-    return true;
-  });
+          if (selectedDistrict !== 'Tất cả Phường/Xã') {
+            const distKey = removeAccents(selectedDistrict);
+            const matchDistrict = courtContent.includes(distKey);
+            if (!matchDistrict) return false;
+          }
+        }
+
+        // 5. Lọc theo khoảng cách
+        if (filterMode === 'khoangcach') {
+          const dist = getCourtDistance(court);
+          if (dist > parseFloat(distance)) return false;
+        }
+
+        return true;
+      })
+      .sort((a, b) => {
+        // Sân bảo trì luôn đưa xuống dưới cùng
+        if (a.status === 'MAINTENANCE' && b.status !== 'MAINTENANCE') return 1;
+        if (a.status !== 'MAINTENANCE' && b.status === 'MAINTENANCE') return -1;
+
+        if (sortBy === 'PRICE_ASC') return (a.pricePerHour || 0) - (b.pricePerHour || 0);
+        if (sortBy === 'PRICE_DESC') return (b.pricePerHour || 0) - (a.pricePerHour || 0);
+        if (sortBy === 'RATING_DESC') return parseFloat(getCourtRating(b)) - parseFloat(getCourtRating(a));
+        if (sortBy === 'DISTANCE_ASC') return getCourtDistance(a) - getCourtDistance(b);
+        return 0;
+      });
+  }, [courts, searchTerm, priceFilter, sortBy, scheduleType, filterMode, selectedCity, selectedDistrict, distance]);
 
   const basePrice = selectedCourt ? selectedCourt.pricePerHour : 100000;
   const isFreeCourt = basePrice === 0;
@@ -396,36 +437,94 @@ export default function Home() {
   const availableDistricts = DISTRICTS_MAP[selectedCity] || ['Tất cả Phường/Xã'];
 
   return (
-    <div className="min-h-screen bg-[#1b5e20]/10 pb-12 relative overflow-x-hidden">
-      {/* 1. Header tìm kiếm */}
-      <div className="bg-[#1b6b3e] text-white px-4 py-3 shadow">
-        <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
-          <button onClick={handleBackClick} className="p-1 hover:bg-white/10 rounded-full cursor-pointer">
-            <ArrowLeft className="w-5 h-5 text-white" />
-          </button>
-          <h1 className="text-base font-semibold text-white">Tìm kiếm ({filteredCourts.length} sân)</h1>
-          <button 
-            onClick={() => setIsFilterOpen(true)}
-            className="p-1.5 bg-white/20 hover:bg-white/30 rounded-full transition cursor-pointer"
-            title="Bộ lọc tìm kiếm"
-          >
-            <SlidersHorizontal className="w-5 h-5 text-white" />
-          </button>
+    <div className="min-h-screen bg-[#1b5e20]/10 pb-12 relative">
+      {/* 1. KHU VỰC TÌM KIẾM GHIM CỐ ĐỊNH (STICKY) KHI CUỘN TRANG */}
+      <div className="sticky top-0 z-30 shadow-md">
+        {/* Header xanh lá */}
+        <div className="bg-[#1b6b3e] text-white px-4 py-3">
+          <div className="max-w-7xl mx-auto flex items-center justify-between gap-3">
+            <button onClick={handleBackClick} className="p-1 hover:bg-white/10 rounded-full cursor-pointer">
+              <ArrowLeft className="w-5 h-5 text-white" />
+            </button>
+            <h1 className="text-base font-semibold text-white">Tìm kiếm ({filteredCourts.length} sân)</h1>
+            <button
+              onClick={() => setIsFilterOpen(true)}
+              className="p-1.5 bg-white/20 hover:bg-white/30 rounded-full transition cursor-pointer relative"
+              title="Bộ lọc nâng cao"
+            >
+              <SlidersHorizontal className="w-5 h-5 text-white" />
+              {(selectedCity !== 'Tất cả khu vực' || scheduleType !== 'all') && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 bg-amber-400 rounded-full border border-[#1b6b3e]" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* Thanh tìm kiếm & bộ lọc nhanh luôn dính trên màn hình */}
+        <div className="bg-[#eef5f0]/95 backdrop-blur-md border-b border-emerald-200/80 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex flex-col md:flex-row gap-2.5">
+            {/* Ô nhập từ khóa */}
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                placeholder="Nhập tên sân, quận huyện (vd: binh thanh, go vap, vip)..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-10 pr-9 py-2.5 bg-white rounded-xl shadow-xs border border-gray-200 outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-500/20 text-sm placeholder-gray-400"
+              />
+              {searchTerm && (
+                <button
+                  onClick={() => setSearchTerm('')}
+                  title="Xóa từ khóa"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Bộ lọc mức giá & sắp xếp nhanh */}
+            <div className="flex items-center gap-2 overflow-x-auto scrollbar-none">
+              <select
+                value={priceFilter}
+                onChange={(e) => setPriceFilter(e.target.value)}
+                className="bg-white border border-gray-200 text-gray-700 text-xs font-semibold rounded-xl px-3 py-2.5 outline-none focus:border-emerald-600 cursor-pointer flex-shrink-0"
+              >
+                <option value="ALL">Tất cả mức giá</option>
+                <option value="FREE">Miễn phí (HSSV)</option>
+                <option value="UNDER_80">Dưới 80.000đ/h</option>
+                <option value="ABOVE_80">Trên 80.000đ/h</option>
+              </select>
+
+              <select
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-white border border-gray-200 text-gray-700 text-xs font-semibold rounded-xl px-3 py-2.5 outline-none focus:border-emerald-600 cursor-pointer flex-shrink-0"
+              >
+                <option value="DEFAULT">Sắp xếp mặc định</option>
+                <option value="PRICE_ASC">Giá: Thấp → Cao</option>
+                <option value="PRICE_DESC">Giá: Cao → Thấp</option>
+                <option value="RATING_DESC">Đánh giá cao nhất</option>
+                <option value="DISTANCE_ASC">Khoảng cách gần nhất</option>
+              </select>
+
+              {(searchTerm || priceFilter !== 'ALL' || sortBy !== 'DEFAULT' || selectedCity !== 'Tất cả khu vực' || scheduleType !== 'all') && (
+                <button
+                  onClick={handleResetFilter}
+                  className="bg-emerald-100 hover:bg-emerald-200 text-emerald-800 text-xs font-bold px-3 py-2.5 rounded-xl flex items-center gap-1 flex-shrink-0 cursor-pointer transition"
+                  title="Xóa tất cả bộ lọc"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Đặt lại
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 pt-4">
-        <div className="relative mb-6">
-          <Search className="w-5 h-5 text-gray-400 absolute left-4 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder="Nhập tên sân, địa chỉ, quận huyện..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="w-full pl-12 pr-4 py-3 bg-white rounded-xl shadow-sm border border-gray-200 outline-none focus:border-emerald-500 text-sm placeholder-gray-400"
-          />
-        </div>
-
+      {/* 2. DANH SÁCH CÁC SÂN */}
+      <div className="max-w-7xl mx-auto px-4 pt-5">
         {filteredCourts.length === 0 ? (
           <div className="bg-white rounded-2xl p-10 text-center text-gray-500 shadow-sm border border-gray-100">
             <p className="text-base font-semibold">Không tìm thấy sân phù hợp với bộ lọc!</p>
@@ -454,7 +553,10 @@ export default function Home() {
                 >
                   <div 
                     className="relative h-44 w-full bg-gray-200 overflow-hidden cursor-pointer"
-                    onClick={() => setSelectedCourt(court)}
+                    onClick={() => {
+                      setSelectedCourt(court);
+                      setActiveTab('dichvu');
+                    }}
                   >
                     <img 
                       src={court.images?.[0] || 'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=600'} 
@@ -491,7 +593,10 @@ export default function Home() {
                   <div className="p-3.5 flex items-center justify-between gap-3 border-b border-gray-100">
                     <div 
                       className="flex items-center gap-3 min-w-0 cursor-pointer"
-                      onClick={() => setSelectedCourt(court)}
+                      onClick={() => {
+                        setSelectedCourt(court);
+                        setActiveTab('dichvu');
+                      }}
                     >
                       <div className="w-12 h-12 rounded-full border border-gray-200 overflow-hidden flex-shrink-0 bg-gray-50 flex items-center justify-center">
                         <img 
@@ -587,7 +692,7 @@ export default function Home() {
         )}
       </div>
 
-      {/* Modal bộ lọc */}
+      {/* Modal bộ lọc nâng cao */}
       {isFilterOpen && (
         <div className="fixed inset-0 z-50 flex justify-center bg-black/40">
           <div className="w-full max-w-lg bg-[#ebfbee] h-full flex flex-col justify-between overflow-y-auto animate-in slide-in-from-bottom duration-200">
@@ -949,9 +1054,13 @@ export default function Home() {
                   </div>
                 </div>
 
-                <div className="absolute -bottom-4 left-1/2 -translate-x-1/2 bg-[#00a86b] text-white text-xs font-bold px-4 py-1.5 rounded-full flex items-center gap-1.5 shadow">
-                  <Star className="w-3.5 h-3.5 fill-white" /> {currentRating} (Đánh giá cao)
-                </div>
+                {/* Bấm vào huy hiệu sao để mở thẳng tab Đánh giá */}
+                <button
+                  onClick={() => setActiveTab('danhgia')}
+                  className="absolute -bottom-4 left-1/2 -translate-x-1/2 bg-[#00a86b] hover:bg-[#008f5a] text-white text-xs font-bold px-4 py-1.5 rounded-full flex items-center gap-1.5 shadow cursor-pointer transition"
+                >
+                  <Star className="w-3.5 h-3.5 fill-white" /> {currentRating} (Xem đánh giá)
+                </button>
               </div>
 
               <div className="p-5 pt-7 border-b border-gray-100">
@@ -1000,20 +1109,21 @@ export default function Home() {
                 </div>
               </div>
 
-              {/* 5 Tab */}
+              {/* 6 Tab (Đã thêm Tab Đánh giá) */}
               <div className="sticky top-0 bg-white z-20 border-b border-gray-200 text-xs font-semibold overflow-x-auto px-4 scrollbar-none shadow-xs">
                 <div className="flex min-w-max">
-                  {['thongtin', 'goihoivien', 'dichvu', 'hinhanh', 'dieukhoan'].map((t) => (
+                  {['thongtin', 'goihoivien', 'dichvu', 'danhgia', 'hinhanh', 'dieukhoan'].map((t) => (
                     <button 
                       key={t}
                       onClick={() => setActiveTab(t)}
-                      className={`py-3 px-3 whitespace-nowrap border-b-2 transition cursor-pointer capitalize ${
+                      className={`py-3 px-3 whitespace-nowrap border-b-2 transition cursor-pointer ${
                         activeTab === t ? 'border-[#00a86b] text-[#00a86b]' : 'border-transparent text-gray-500 hover:text-gray-800'
                       }`}
                     >
                       {t === 'thongtin' ? 'Thông tin' :
                        t === 'goihoivien' ? 'Gói hội viên' :
                        t === 'dichvu' ? 'Dịch vụ' :
+                       t === 'danhgia' ? 'Đánh giá' :
                        t === 'hinhanh' ? 'Hình ảnh' : 'Điều khoản & quy định'}
                     </button>
                   ))}
@@ -1125,6 +1235,10 @@ export default function Home() {
                       </button>
                     </div>
                   </div>
+                )}
+
+                {activeTab === 'danhgia' && (
+                  <CourtReviews courtId={selectedCourt._id} />
                 )}
 
                 {activeTab === 'hinhanh' && (

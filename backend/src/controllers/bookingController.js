@@ -1,6 +1,7 @@
 const Booking = require('../models/Booking');
 const Court = require('../models/Court');
 const User = require('../models/User');
+const sendBookingConfirmationEmail = require('../utils/sendEmail');
 
 // Hàm chuyển đổi format "HH:mm" thành số phút để dễ so sánh
 // Ví dụ: "07:30" => 450 phút
@@ -26,7 +27,8 @@ const autoUpdateExpiredBookings = async (queryFilter = {}) => {
     await Booking.updateMany(
       {
         ...queryFilter,
-        status: { $in: ['PENDING', 'CONFIRMED'] },$or: [
+        status: { $in: ['PENDING', 'CONFIRMED'] },
+        $or: [
           { bookingDate: { $lt: currentDateStr } }, // Đã qua những ngày trước đó
           {
             bookingDate: currentDateStr,
@@ -74,20 +76,21 @@ exports.getAvailableSlots = async (req, res) => {
   }
 };
 
-// @desc    Đặt sân mới (Hỗ trợ Admin đặt hộ tự nhận diện tài khoản khách qua SĐT)
+// @desc    Đặt sân mới (Hỗ trợ Admin đặt hộ & tự động gửi Email hóa đơn)
 // @route   POST /api/v1/bookings
 // @access  Private (Customer hoặc Admin đặt hộ)
 exports.createBooking = async (req, res) => {
   try {
-    const { 
-      courtId, 
-      bookingDate, 
-      startTime, 
-      endTime, 
-      note, 
-      targetUserId, 
-      phoneNumber, 
-      fullName 
+    const {
+      courtId,
+      bookingDate,
+      startTime,
+      endTime,
+      note,
+      targetUserId,
+      phoneNumber,
+      fullName,
+      email
     } = req.body;
 
     // Kiểm tra sân có tồn tại và đang hoạt động không
@@ -114,7 +117,8 @@ exports.createBooking = async (req, res) => {
       court: courtId,
       bookingDate,
       status: { $in: ['PENDING', 'CONFIRMED', 'COMPLETED'] },
-      $expr: {$and: [
+      $expr: {
+        $and: [
           { $lt: [startTime, "$endTime"] },
           { $gt: [endTime, "$startTime"] }
         ]
@@ -129,19 +133,16 @@ exports.createBooking = async (req, res) => {
 
     // 2. TÍNH TIỀN: Ưu tiên giá truyền từ Frontend, nếu không thì tự tính theo giờ sân
     const durationHours = req.body.durationHours || (endMinutes - startMinutes) / 60;
-    const totalPrice = req.body.totalPrice !== undefined 
-      ? Number(req.body.totalPrice) 
+    const totalPrice = req.body.totalPrice !== undefined
+      ? Number(req.body.totalPrice)
       : Math.round(durationHours * court.pricePerHour);
 
     // 3. XÁC ĐỊNH NGƯỜI ĐẶT (ĐẶT HỘ KHÁCH HÀNG):
     let bookedBy = req.user._id;
 
-    // Nếu gửi kèm targetUserId trực tiếp
     if (targetUserId) {
       bookedBy = targetUserId;
-    } 
-    // Nếu có SĐT hoặc Họ tên gửi lên: tìm kiếm trong collection users
-    else if (phoneNumber || fullName) {
+    } else if (phoneNumber || fullName) {
       const searchConditions = [];
       if (phoneNumber && phoneNumber.trim()) {
         searchConditions.push({ phoneNumber: phoneNumber.trim() });
@@ -153,7 +154,7 @@ exports.createBooking = async (req, res) => {
       if (searchConditions.length > 0) {
         const foundUser = await User.findOne({ $or: searchConditions });
         if (foundUser) {
-          bookedBy = foundUser._id; // Gán đơn này chính chủ cho tài khoản của khách!
+          bookedBy = foundUser._id; // Gán đơn này chính chủ cho tài khoản của khách
         }
       }
     }
@@ -169,6 +170,28 @@ exports.createBooking = async (req, res) => {
       note,
       status: 'CONFIRMED'
     });
+
+    // 4. TỰ ĐỘNG GỬI EMAIL HÓA ĐƠN CHI TIẾT VỀ GMAIL KHÁCH HÀNG:
+    const customerAccount = await User.findById(bookedBy);
+    const recipientEmail = (email && email.trim()) || customerAccount?.email;
+
+    // Bóc tách số thảm con từ note (ví dụ: "[Sân 2: 18:00 - 19:00]" => "Sân 2")
+    const subCourtMatch = note ? note.match(/\[(Sân\s*\d+)/i) : null;
+    const subCourtInfo = subCourtMatch ? subCourtMatch[1] : 'Sân tiêu chuẩn';
+
+    if (recipientEmail) {
+      sendBookingConfirmationEmail({
+        toEmail: recipientEmail,
+        customerName: fullName || customerAccount?.fullName,
+        bookingId: booking._id,
+        courtName: court.name,
+        subCourtInfo,
+        bookingDate,
+        startTime,
+        endTime,
+        totalPrice
+      }).catch((err) => console.error('Lỗi gửi email xác nhận đặt sân:', err.message));
+    }
 
     res.status(201).json({
       success: true,

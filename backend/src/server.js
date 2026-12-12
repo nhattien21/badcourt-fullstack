@@ -28,7 +28,7 @@ app.use('/api/v1/auth', authRoutes);
 app.use('/api/v1/courts', courtRoutes);
 app.use('/api/v1/bookings', bookingRoutes);
 app.use('/api/v1/admin', adminRoutes); // <-- Thêm dòng này
-
+app.use('/api/v1/reviews', require('./routes/reviewRoutes'));
 // Route kiểm tra ban đầu (Health check)
 app.get('/', (req, res) => {
   res.json({
