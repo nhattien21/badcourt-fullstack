@@ -158,11 +158,12 @@ export default function Login() {
           <div className="border-t border-gray-200 w-full"></div>
         </div>
 
-        {/* Nút Đăng nhập bằng Google */}
+        {/* Nút Đăng nhập bằng Google (Bật FedCM tránh bị trình duyệt chặn popup) */}
         <div className="flex justify-center">
           <GoogleLogin
             onSuccess={handleGoogleSuccess}
             onError={() => setError('Không thể kết nối tới tài khoản Google')}
+            use_fedcm_for_button
             text="signin_with"
             shape="rectangular"
             size="large"
