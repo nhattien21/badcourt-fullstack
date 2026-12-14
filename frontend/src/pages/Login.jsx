@@ -117,8 +117,15 @@ export default function Login() {
           </div>
 
           <div className="mb-6">
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-sm font-medium text-gray-700">Mật khẩu</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Mật khẩu</label>
+            <input
+              type="password"
+              className="w-full border rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              required
+            />
+            <div className="flex justify-end mt-1.5">
               <button
                 type="button"
                 onClick={() => {
@@ -133,6 +140,7 @@ export default function Login() {
                 Quên mật khẩu?
               </button>
             </div>
+          </div>
             <input
               type="password"
               className="w-full border rounded-lg px-3 py-2 outline-none focus:ring-2 focus:ring-emerald-500"
