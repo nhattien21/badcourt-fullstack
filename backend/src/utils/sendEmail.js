@@ -1,5 +1,47 @@
 const nodemailer = require('nodemailer');
 
+// Hàm lõi gửi email qua Google Apps Script (Render) hoặc SMTP (Localhost)
+const dispatchEmail = async ({ toEmail, subject, htmlContent }) => {
+  if (!toEmail) return;
+
+  // 1. Gửi qua HTTPS Google Apps Script (Gửi tới bất kỳ email nào trên Render)
+  if (process.env.APPS_SCRIPT_URL) {
+    const response = await fetch(process.env.APPS_SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      redirect: 'follow',
+      body: JSON.stringify({
+        to: toEmail.trim(),
+        subject,
+        html: htmlContent,
+      }),
+    });
+    const text = await response.text();
+    console.log(`Đã gửi email tới [${toEmail}] qua Apps Script:`, text);
+    return;
+  }
+
+  // 2. Dự phòng SMTP khi chạy Localhost
+  if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
+    const transporter = nodemailer.createTransport({
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS.replace(/\s+/g, ''),
+      },
+    });
+
+    await transporter.sendMail({
+      from: `"BADCourt Đặt Sân" <${process.env.EMAIL_USER}>`,
+      to: toEmail.trim(),
+      subject,
+      html: htmlContent,
+    });
+  }
+};
+
 const sendBookingConfirmationEmail = async ({
   toEmail,
   customerName,
@@ -50,42 +92,34 @@ const sendBookingConfirmationEmail = async ({
     </div>
   `;
 
-  // 1. Gửi qua HTTPS Google Apps Script (Gửi tới bất kỳ email nào trên Render)
-  if (process.env.APPS_SCRIPT_URL) {
-    const response = await fetch(process.env.APPS_SCRIPT_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      redirect: 'follow',
-      body: JSON.stringify({
-        to: toEmail.trim(),
-        subject,
-        html: htmlContent,
-      }),
-    });
-    const text = await response.text();
-    console.log(`Đã gửi email tới [${toEmail}] qua Apps Script:`, text);
-    return;
-  }
-
-  // 2. Dự phòng SMTP khi chạy Localhost
-  if (process.env.EMAIL_USER && process.env.EMAIL_PASS) {
-    const transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 465,
-      secure: true,
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS.replace(/\s+/g, ''),
-      },
-    });
-
-    await transporter.sendMail({
-      from: `"BADCourt Đặt Sân" <${process.env.EMAIL_USER}>`,
-      to: toEmail.trim(),
-      subject,
-      html: htmlContent,
-    });
-  }
+  await dispatchEmail({ toEmail, subject, htmlContent });
 };
 
+const sendResetPasswordEmail = async ({ toEmail, fullName, otp }) => {
+  if (!toEmail) return;
+
+  const subject = `[BADCourt] Mã OTP đặt lại mật khẩu: ${otp}`;
+  const htmlContent = `
+    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; border: 1px solid #d1fae5; border-radius: 12px; overflow: hidden;">
+      <div style="background-color: #064e2b; color: #ffffff; padding: 18px; text-align: center;">
+        <h2 style="margin: 0; letter-spacing: 1px;">🔐 KHÔI PHỤC MẬT KHẨU</h2>
+        <p style="margin: 6px 0 0; color: #fcd34d; font-size: 13px;">Hệ thống Đặt Sân Cầu Lông BADCourt</p>
+      </div>
+      <div style="padding: 24px; background-color: #ffffff; color: #1f2937;">
+        <p>Xin chào <strong>${fullName || 'bạn'}</strong>,</p>
+        <p>Mã xác nhận (OTP) để đặt lại mật khẩu tài khoản BADCourt của bạn là:</p>
+        <div style="text-align: center; margin: 20px 0;">
+          <span style="display: inline-block; background-color: #f0fdf4; border: 2px dashed #059669; color: #064e2b; font-size: 28px; font-weight: bold; letter-spacing: 6px; padding: 12px 24px; border-radius: 10px;">
+            ${otp}
+          </span>
+        </div>
+        <p style="font-size: 13px; color: #6b7280;">Mã OTP có hiệu lực trong <strong>10 phút</strong>. Nếu bạn không yêu cầu đổi mật khẩu, vui lòng bỏ qua email này.</p>
+      </div>
+    </div>
+  `;
+
+  await dispatchEmail({ toEmail, subject, htmlContent });
+};
+
+sendBookingConfirmationEmail.sendResetPasswordEmail = sendResetPasswordEmail;
 module.exports = sendBookingConfirmationEmail;

@@ -10,8 +10,9 @@ const userSchema = new mongoose.Schema(
     },
     phoneNumber: {
       type: String,
-      required: [true, 'Vui lòng nhập số điện thoại'],
+      required: [function () { return !this.googleId; }, 'Vui lòng nhập số điện thoại'],
       unique: true,
+      sparse: true, // Cho phép nhiều tài khoản Google chưa cập nhật SĐT mà không bị lỗi trùng lặp
       trim: true
     },
     email: {
@@ -23,9 +24,17 @@ const userSchema = new mongoose.Schema(
     },
     password: {
       type: String,
-      required: [true, 'Vui lòng nhập mật khẩu'],
+      required: [function () { return !this.googleId; }, 'Vui lòng nhập mật khẩu'],
       minlength: 6,
       select: false // Mặc định không trả password về khi query
+    },
+    googleId: {
+      type: String,
+      default: null
+    },
+    avatar: {
+      type: String,
+      default: ''
     },
     role: {
       type: String,
@@ -36,6 +45,14 @@ const userSchema = new mongoose.Schema(
       type: String,
       enum: ['ACTIVE', 'BLOCKED'],
       default: 'ACTIVE'
+    },
+    resetPasswordOtp: {
+      type: String,
+      default: null
+    },
+    resetPasswordExpire: {
+      type: Date,
+      default: null
     }
   },
   {
@@ -45,13 +62,14 @@ const userSchema = new mongoose.Schema(
 
 // Tự động mã hóa mật khẩu trước khi lưu vào database
 userSchema.pre('save', async function () {
-  if (!this.isModified('password')) return;
+  if (!this.isModified('password') || !this.password) return;
   const salt = await bcrypt.genSalt(10);
   this.password = await bcrypt.hash(this.password, salt);
 });
 
 // Hàm hỗ trợ so sánh mật khẩu khi đăng nhập
 userSchema.methods.matchPassword = async function (enteredPassword) {
+  if (!this.password) return false;
   return await bcrypt.compare(enteredPassword, this.password);
 };
 
