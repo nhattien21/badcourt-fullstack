@@ -294,7 +294,7 @@ export default function Home() {
   const [selectedCourt, setSelectedCourt] = useState(null);
   const [activeTab, setActiveTab] = useState('dichvu'); 
   const [copied, setCopied] = useState(false);
-  const [lightbox, setLightbox] = useState({ open: false, index: 0 });
+  const [lightbox, setLightbox] = useState({ open: false, images: [], index: 0 });
 
 
   const [isFilterOpen, setIsFilterOpen] = useState(false);
@@ -1250,37 +1250,49 @@ export default function Home() {
                   <CourtReviews courtId={selectedCourt._id} />
                 )}
 
-                {activeTab === 'hinhanh' && (
-                  <div>
-                    <h4 className="text-xs font-bold text-gray-800 uppercase mb-3">
-                      HÌNH ẢNH THỰC TẾ TẠI {selectedCourt.name}
-                    </h4>
-                    <div className="grid grid-cols-2 gap-3">
-                      {(selectedCourt.images && selectedCourt.images.length >= 4
-                        ? selectedCourt.images.slice(0, 4)
-                        : [
-                            ...(selectedCourt.images || []),
-                            'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=600',
-                            'https://images.unsplash.com/photo-1544919982-b61976f0ba43?w=600',
-                            'https://images.unsplash.com/photo-1613918108466-292b78a8ef95?w=600',
-                            'https://images.unsplash.com/photo-1521537634581-0dced2fee2ef?w=600'
-                          ].slice(0, 4)
-                      ).map((imgUrl, i) => (
-                        <div key={i} className="h-28 rounded-xl overflow-hidden bg-gray-100 border border-gray-200 shadow-xs">
-                          <img 
-                            src={imgUrl} 
-                            alt={`Ảnh ${i + 1}`} 
-                            className="w-full h-full object-cover hover:scale-105 transition duration-300"
-                            onError={(e) => {
-                              e.target.onerror = null;
-                              e.target.src = 'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=600';
+                                {activeTab === 'hinhanh' && (() => {
+                  const courtPhotos =
+                    selectedCourt.images && selectedCourt.images.length >= 4
+                      ? selectedCourt.images.slice(0, 4)
+                      : [
+                          ...(selectedCourt.images || []),
+                          'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=600',
+                          'https://images.unsplash.com/photo-1544919982-b61976f0ba43?w=600',
+                          'https://images.unsplash.com/photo-1613918108466-292b78a8ef95?w=600',
+                          'https://images.unsplash.com/photo-1521537634581-0dced2fee2ef?w=600'
+                        ].slice(0, 4);
+
+                  return (
+                    <div>
+                      <h4 className="text-xs font-bold text-gray-800 uppercase mb-3">
+                        HÌNH ẢNH THỰC TẾ TẠI {selectedCourt.name}
+                      </h4>
+                      <div className="grid grid-cols-2 gap-3">
+                        {courtPhotos.map((imgUrl, i) => (
+                          <button
+                            key={i}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setLightbox({ open: true, images: courtPhotos, index: i });
                             }}
-                          />
-                        </div>
-                      ))}
+                            className="h-28 w-full rounded-xl overflow-hidden bg-gray-100 border border-gray-200 shadow-xs cursor-zoom-in block p-0"
+                          >
+                            <img
+                              src={imgUrl}
+                              alt={`Ảnh ${i + 1}`}
+                              className="w-full h-full object-cover hover:scale-105 transition duration-300"
+                              onError={(e) => {
+                                e.target.onerror = null;
+                                e.target.src = 'https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=600';
+                              }}
+                            />
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
-                )}
+                  );
+                })()}
 
                 {activeTab === 'dieukhoan' && (
                   <div className="space-y-4 text-xs leading-relaxed text-gray-700">
@@ -1296,6 +1308,15 @@ export default function Home() {
             </div>
           </div>
         </div>
+      )}
+
+      {lightbox.open && (
+        <ImageLightbox
+          images={lightbox.images}
+          initialIndex={lightbox.index}
+          altPrefix={selectedCourt?.name || 'Hình ảnh sân'}
+          onClose={() => setLightbox({ open: false, images: [], index: 0 })}
+        />
       )}
     </div>
   );
