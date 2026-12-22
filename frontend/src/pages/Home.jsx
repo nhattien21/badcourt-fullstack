@@ -2,6 +2,8 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import axiosClient from '../api/axiosClient';
 import CourtReviews from '../components/CourtReviews';
+import ImageLightbox from '../components/ImageLightbox';
+
 import { 
   Search, Heart, Share2, ArrowLeft, Star, MapPin, 
   Clock, Phone, Copy, Check, SlidersHorizontal, RotateCcw, ChevronDown,
@@ -292,6 +294,8 @@ export default function Home() {
   const [selectedCourt, setSelectedCourt] = useState(null);
   const [activeTab, setActiveTab] = useState('dichvu'); 
   const [copied, setCopied] = useState(false);
+  const [lightbox, setLightbox] = useState({ open: false, index: 0 });
+
 
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [scheduleType, setScheduleType] = useState('all'); 
@@ -435,6 +439,11 @@ export default function Home() {
 
   const currentRating = selectedCourt ? getCourtRating(selectedCourt) : '5.0';
   const availableDistricts = DISTRICTS_MAP[selectedCity] || ['Tất cả Phường/Xã'];
+  const galleryImages = selectedCourt?.images?.length
+  ? selectedCourt.images
+  : selectedCourt
+    ? ['https://images.unsplash.com/photo-1626224583764-f87db24ac4ea?w=600']
+    : [];
 
   return (
     <div className="min-h-screen bg-[#1b5e20]/10 pb-12 relative">

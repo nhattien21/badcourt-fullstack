@@ -2,6 +2,10 @@ const Booking = require('../models/Booking');
 const Court = require('../models/Court');
 const User = require('../models/User');
 const sendBookingConfirmationEmail = require('../utils/sendEmail');
+const { sendBookingCancellationEmail } = sendBookingConfirmationEmail;
+
+const MIN_CANCEL_HOURS = 2;
+const MIN_CANCEL_MS = MIN_CANCEL_HOURS * 60 * 60 * 1000;
 
 // Hàm chuyển đổi format "H:mm" hoặc "HH:mm" thành số phút trong ngày
 const timeToMinutes = (timeStr) => {
@@ -15,6 +19,23 @@ const extractSubCourtName = (note) => {
   if (!note) return 'sân 1';
   const match = note.match(/Sân\s*(\d+)/i);
   return match ? `sân ${match[1]}` : 'sân 1';
+};
+
+// Hàm lấy nhãn hiển thị thảm con cho email (ví dụ: "[Sân 5: ...]" => "Sân 5")
+const extractSubCourtLabel = (note) => {
+  const match = note ? note.match(/\[(Sân\s*\d+)/i) : null;
+  return match ? match[1] : 'Sân tiêu chuẩn';
+};
+
+// Ghép bookingDate (YYYY-MM-DD) + startTime (H:mm hoặc HH:mm) theo múi giờ Việt Nam (UTC+7)
+const getBookingStartMs = (bookingDate, startTime) => {
+  if (!bookingDate || !startTime) return NaN;
+  const dateStr = String(bookingDate).trim().slice(0, 10);
+  const match = String(startTime).trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return NaN;
+  const hh = match[1].padStart(2, '0');
+  const mm = match[2];
+  return new Date(`${dateStr}T${hh}:${mm}:00+07:00`).getTime();
 };
 
 // Hàm tự động cập nhật các đơn CONFIRMED/PENDING đã qua thời gian sử dụng sang COMPLETED
@@ -48,6 +69,35 @@ const autoUpdateExpiredBookings = async (queryFilter = {}) => {
     }
   } catch (error) {
     console.error('Lỗi khi tự động cập nhật đơn hết hạn:', error);
+  }
+};
+
+// Helper gửi email xác nhận hủy lịch (không làm gián đoạn response nếu email lỗi)
+const notifyBookingCancelled = async ({ booking, actingUser, isCancelledByAdmin }) => {
+  try {
+    const [customerAccount, court] = await Promise.all([
+      User.findById(booking.user).select('fullName email'),
+      Court.findById(booking.court).select('name'),
+    ]);
+
+    const toEmail =
+      customerAccount?.email || (!isCancelledByAdmin ? actingUser?.email : null);
+    if (!toEmail) return;
+
+    await sendBookingCancellationEmail({
+      toEmail,
+      customerName: customerAccount?.fullName || (!isCancelledByAdmin ? actingUser?.fullName : ''),
+      bookingId: booking._id,
+      courtName: court?.name || 'Cụm sân BADCourt',
+      subCourtInfo: extractSubCourtLabel(booking.note),
+      bookingDate: booking.bookingDate,
+      startTime: booking.startTime,
+      endTime: booking.endTime,
+      totalPrice: booking.totalPrice,
+      cancelledByAdmin: isCancelledByAdmin,
+    });
+  } catch (mailErr) {
+    console.error('Lỗi gửi email hủy sân:', mailErr.message);
   }
 };
 
@@ -188,9 +238,6 @@ exports.createBooking = async (req, res) => {
     const customerAccount = await User.findById(bookedBy);
     const recipientEmail = (email && email.trim()) || customerAccount?.email;
 
-    const subCourtMatch = note ? note.match(/\[(Sân\s*\d+)/i) : null;
-    const subCourtInfo = subCourtMatch ? subCourtMatch[1] : 'Sân tiêu chuẩn';
-
     if (recipientEmail) {
       try {
         await sendBookingConfirmationEmail({
@@ -198,7 +245,7 @@ exports.createBooking = async (req, res) => {
           customerName: fullName || customerAccount?.fullName,
           bookingId: booking._id,
           courtName: court.name,
-          subCourtInfo,
+          subCourtInfo: extractSubCourtLabel(note),
           bookingDate,
           startTime,
           endTime,
@@ -261,7 +308,7 @@ exports.getAllBookings = async (req, res) => {
   }
 };
 
-// @desc    Khách hàng hủy lịch (Có điều kiện: trước giờ đánh ít nhất 2 tiếng)
+// @desc    Khách hàng hủy lịch (Trước giờ chơi tối thiểu 2 tiếng theo giờ VN & gửi Email xác nhận)
 // @route   PATCH /api/v1/bookings/:id/cancel
 // @access  Private (Customer)
 exports.cancelBooking = async (req, res) => {
@@ -272,7 +319,10 @@ exports.cancelBooking = async (req, res) => {
       return res.status(404).json({ message: 'Không tìm thấy lịch đặt' });
     }
 
-    if (booking.user.toString() !== req.user._id.toString() && req.user.role !== 'ADMIN') {
+    const ownerId = booking.user.toString();
+    const isAdmin = req.user.role === 'ADMIN';
+
+    if (ownerId !== req.user._id.toString() && !isAdmin) {
       return res.status(403).json({ message: 'Bạn không có quyền hủy lịch này' });
     }
 
@@ -284,22 +334,40 @@ exports.cancelBooking = async (req, res) => {
       return res.status(400).json({ message: 'Trận đấu đã kết thúc, không thể hủy lịch' });
     }
 
-    if (req.user.role !== 'ADMIN') {
-      const bookingDateTime = new Date(`${booking.bookingDate}T${booking.startTime}:00`);
-      const now = new Date();
-      const diffHours = (bookingDateTime - now) / (1000 * 60 * 60);
-
-      if (diffHours < 2) {
-        return res.status(400).json({
-          message: 'Chỉ được phép hủy lịch trước giờ chơi ít nhất 2 tiếng. Vui lòng liên hệ ban quản lý!',
-        });
+    if (!isAdmin) {
+      const bookingStartMs = getBookingStartMs(booking.bookingDate, booking.startTime);
+      if (!Number.isNaN(bookingStartMs)) {
+        const msLeft = bookingStartMs - Date.now();
+        if (msLeft <= 0) {
+          return res.status(400).json({
+            message: 'Lịch đặt này đã bắt đầu hoặc đã qua giờ chơi nên không thể hủy!',
+          });
+        }
+        if (msLeft < MIN_CANCEL_MS) {
+          const totalMinutesLeft = Math.floor(msLeft / 60000);
+          const hoursLeft = Math.floor(totalMinutesLeft / 60);
+          const minutesLeft = totalMinutesLeft % 60;
+          return res.status(400).json({
+            message: `Chỉ được phép hủy lịch trước giờ chơi ít nhất ${MIN_CANCEL_HOURS} tiếng (hiện chỉ còn ${hoursLeft} giờ ${minutesLeft} phút). Vui lòng liên hệ ban quản lý!`,
+          });
+        }
       }
     }
 
     booking.status = 'CANCELLED';
     await booking.save();
 
-    res.json({ success: true, message: 'Đã hủy lịch đặt thành công', data: booking });
+    await notifyBookingCancelled({
+      booking,
+      actingUser: req.user,
+      isCancelledByAdmin: isAdmin && ownerId !== req.user._id.toString(),
+    });
+
+    res.json({
+      success: true,
+      message: 'Đã hủy lịch đặt thành công! Email xác nhận đã được gửi về hộp thư của bạn.',
+      data: booking,
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -311,14 +379,24 @@ exports.cancelBooking = async (req, res) => {
 exports.updateBookingStatus = async (req, res) => {
   try {
     const { status } = req.body;
+    const prevBooking = await Booking.findById(req.params.id).select('status');
+
+    if (!prevBooking) {
+      return res.status(404).json({ message: 'Không tìm thấy lịch đặt' });
+    }
+
     const booking = await Booking.findByIdAndUpdate(
       req.params.id,
       { status },
       { new: true, runValidators: true }
     );
 
-    if (!booking) {
-      return res.status(404).json({ message: 'Không tìm thấy lịch đặt' });
+    if (status === 'CANCELLED' && prevBooking.status !== 'CANCELLED') {
+      await notifyBookingCancelled({
+        booking,
+        actingUser: req.user,
+        isCancelledByAdmin: booking.user.toString() !== req.user._id.toString(),
+      });
     }
 
     res.json({ success: true, message: 'Cập nhật trạng thái thành công', data: booking });

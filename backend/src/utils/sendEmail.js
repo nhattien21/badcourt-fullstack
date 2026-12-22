@@ -87,7 +87,74 @@ const sendBookingConfirmationEmail = async ({
             <td style="padding: 10px; border: 1px solid #e5e7eb; color: #dc2626; font-weight: bold; font-size: 16px;">${Number(totalPrice).toLocaleString('vi-VN')} VNĐ</td>
           </tr>
         </table>
-        <p style="font-size: 13px; color: #4b5563;">Vui lòng đến sân trước giờ chơi 10 phút và xuất trình mã đặt sân này tại quầy.</p>
+        <p style="font-size: 13px; color: #4b5563; line-height: 1.5;">
+          Vui lòng đến sân trước giờ chơi 10 phút và xuất trình mã đặt sân này tại quầy.
+          Nếu cần hủy lịch, vui lòng thực hiện <strong>trước giờ chơi tối thiểu 2 tiếng</strong>.
+        </p>
+      </div>
+    </div>
+  `;
+
+  await dispatchEmail({ toEmail, subject, htmlContent });
+};
+
+const sendBookingCancellationEmail = async ({
+  toEmail,
+  customerName,
+  bookingId,
+  courtName,
+  subCourtInfo,
+  bookingDate,
+  startTime,
+  endTime,
+  totalPrice,
+  cancelledByAdmin = false
+}) => {
+  if (!toEmail) return;
+
+  const subject = `[BADCourt] Xác nhận hủy lịch ${subCourtInfo} - ${courtName} (${bookingDate})`;
+  const htmlContent = `
+    <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; border: 1px solid #fecaca; border-radius: 12px; overflow: hidden;">
+      <div style="background-color: #991b1b; color: #ffffff; padding: 20px; text-align: center;">
+        <h2 style="margin: 0; letter-spacing: 0.5px;">❌ XÁC NHẬN HỦY LỊCH ĐẶT SÂN</h2>
+        <p style="margin: 6px 0 0; color: #fde68a; font-size: 13px;">Hệ thống Đặt Sân Cầu Lông BADCourt</p>
+      </div>
+      <div style="padding: 24px; background-color: #ffffff; color: #1f2937;">
+        <p>Xin chào <strong>${customerName || 'Quý khách'}</strong>,</p>
+        <p>
+          ${cancelledByAdmin
+            ? 'Lịch đặt sân của bạn đã được <strong>ban quản lý sân hủy</strong>.'
+            : 'Yêu cầu hủy lịch đặt sân của bạn đã được xử lý thành công theo quy định (trước giờ chơi tối thiểu 2 tiếng).'}
+        </p>
+        <table style="width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 14px;">
+          <tr style="background-color: #fef2f2;">
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">Mã đặt sân:</td>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; color: #991b1b; font-weight: bold;">#${String(bookingId).slice(-8).toUpperCase()}</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">Cụm sân:</td>
+            <td style="padding: 10px; border: 1px solid #e5e7eb;">${courtName}</td>
+          </tr>
+          <tr style="background-color: #fef2f2;">
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">Vị trí sân:</td>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">${subCourtInfo}</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">Ngày & Giờ đã hủy:</td>
+            <td style="padding: 10px; border: 1px solid #e5e7eb;">${bookingDate} (${startTime} - ${endTime})</td>
+          </tr>
+          <tr style="background-color: #fef2f2;">
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">Giá trị đơn:</td>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">${Number(totalPrice).toLocaleString('vi-VN')} VNĐ</td>
+          </tr>
+          <tr>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; font-weight: bold;">Trạng thái:</td>
+            <td style="padding: 10px; border: 1px solid #e5e7eb; color: #dc2626; font-weight: bold;">ĐÃ HỦY</td>
+          </tr>
+        </table>
+        <p style="font-size: 13px; color: #4b5563; line-height: 1.5;">
+          Nếu đơn này đã thanh toán trước, hệ thống/ban quản lý sẽ hoàn tiền 100% theo quy định. Hẹn gặp lại bạn ở các lịch chơi tiếp theo!
+        </p>
       </div>
     </div>
   `;
@@ -121,5 +188,6 @@ const sendResetPasswordEmail = async ({ toEmail, fullName, otp }) => {
   await dispatchEmail({ toEmail, subject, htmlContent });
 };
 
+sendBookingConfirmationEmail.sendBookingCancellationEmail = sendBookingCancellationEmail;
 sendBookingConfirmationEmail.sendResetPasswordEmail = sendResetPasswordEmail;
 module.exports = sendBookingConfirmationEmail;
