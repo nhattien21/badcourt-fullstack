@@ -1,6 +1,7 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route } from 'react-router-dom';
 import Navbar from './components/Navbar';
+import Footer from './components/Footer';
 import BottomNav from './components/BottomNav';
 import Home from './pages/Home';
 import BookingPage from './pages/BookingPage';
@@ -15,9 +16,9 @@ import Register from './pages/Register';
 export default function App() {
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-gray-50 flex flex-col pb-16">
+      <div className="min-h-screen bg-slate-50 flex flex-col pb-16 md:pb-0">
         <Navbar />
-        <div className="flex-1">
+        <main className="flex-1">
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/explore" element={<ExplorePage />} />
@@ -29,7 +30,8 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/register" element={<Register />} />
           </Routes>
-        </div>
+        </main>
+        <Footer />
         <BottomNav />
       </div>
     </BrowserRouter>
